@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="same-origin">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+	<title>Passkeys · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<script type="module" src="/auth/passkeys.mjs"></script>
+</head>
+<body>
+	<main class="card">
+		<a class="brand" href="/">db3 Notes</a>
+		<h1>Passkeys</h1>
+		<p id="passkey-status" role="status">Loading passkeys…</p>
+		<p id="passkey-error" role="alert"></p>
+		<button id="passkey-add" type="button" hidden>Add passkey</button>
+		<ul id="passkey-list" aria-label="Saved passkeys"></ul>
+		<p class="back"><a href="/">Back to Notes</a></p>
+	</main>
+</body>
+</html>

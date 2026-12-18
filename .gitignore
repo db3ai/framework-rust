@@ -1,0 +1,8 @@
+/target/
+.db3/
+.DS_Store
+.env
+.env.*
+!.env.example
+__pycache__/
+/node_modules/

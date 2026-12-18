@@ -1,0 +1,12 @@
+.git
+**/.git
+.db3
+**/.db3
+.env
+.env.*
+**/.env
+**/.env.*
+target
+**/target
+node_modules
+**/node_modules

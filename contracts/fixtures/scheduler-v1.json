@@ -1,0 +1,99 @@
+{
+	"calendar": [
+		{
+			"label": "minute with a partial second",
+			"kind": "minute", "minutes": 1,
+			"after": "2026-01-01T00:01:02.700Z", "next": "2026-01-01T00:02:00Z",
+			"timing": "Every minute"
+		},
+		{
+			"label": "fifteen-minute boundary is strict",
+			"kind": "minute", "minutes": 15,
+			"after": "2026-01-01T00:15:00Z", "next": "2026-01-01T00:30:00Z",
+			"timing": "Every 15 minutes"
+		},
+		{
+			"label": "hourly follows UTC",
+			"kind": "hourly",
+			"after": "2026-01-01T23:59:59Z", "next": "2026-01-02T00:00:00Z",
+			"timing": "Hourly"
+		},
+		{
+			"label": "daily summer offset",
+			"kind": "daily", "time": "00:00", "timezone": "Europe/London",
+			"after": "2026-07-10T20:00:00Z", "next": "2026-07-10T23:00:00Z",
+			"timing": "Daily at 00:00 Europe/London"
+		},
+		{
+			"label": "first autumn occurrence",
+			"kind": "daily", "time": "01:30", "timezone": "Europe/London",
+			"after": "2026-10-24T23:59:00Z", "next": "2026-10-25T00:30:00Z",
+			"timing": "Daily at 01:30 Europe/London"
+		},
+		{
+			"label": "second autumn occurrence",
+			"kind": "daily", "time": "01:30", "timezone": "Europe/London",
+			"after": "2026-10-25T00:30:00Z", "next": "2026-10-25T01:30:00Z",
+			"timing": "Daily at 01:30 Europe/London"
+		},
+		{
+			"label": "spring gap skips the local minute",
+			"kind": "daily", "time": "01:30", "timezone": "Europe/London",
+			"after": "2026-03-29T00:00:00Z", "next": "2026-03-30T00:30:00Z",
+			"timing": "Daily at 01:30 Europe/London"
+		},
+		{
+			"label": "trimmed daily declaration in a quarter-hour timezone",
+			"kind": "daily", "time": " 12:00 ", "timezone": " Asia/Kathmandu ",
+			"after": "2026-01-01T00:00:00Z", "next": "2026-01-01T06:15:00Z",
+			"timing": "Daily at 12:00 Asia/Kathmandu"
+		}
+	],
+	"invalid": [
+		{ "kind": "minute", "minutes": 0 },
+		{ "kind": "minute", "minutes": 7 },
+		{ "kind": "minute", "minutes": 60 },
+		{ "kind": "daily", "time": "24:00", "timezone": "UTC" },
+		{ "kind": "daily", "time": "12:00", "timezone": "Mars/Olympus" }
+	],
+	"delivery": {
+		"name": "notes.workspace-summary",
+		"job": "notes.summary.refresh",
+		"queue": "notes-scheduled",
+		"version": 1,
+		"payload": { "source": "notes" },
+		"lateSeed": "2024-01-01T13:45:10Z",
+		"lateDue": "2024-01-01T13:46:00Z",
+		"manualAt": "2024-01-02T09:00:03Z"
+	},
+	"recorded": {
+		"owner": "notes",
+		"schedule": "notes.recorded-summary",
+		"job": "notes.record-summary",
+		"queue": "notes-scheduled",
+		"tenant": "notes-workspace",
+		"trigger": "schedule",
+		"input": { "source": "scheduler" },
+		"result": { "noteCount": 2 }
+	},
+	"operations": {
+		"schedule": "notes.workspace-summary",
+		"job": "notes.refresh",
+		"keepSchedule": "notes.keep-summary",
+		"keepJob": "notes.keep",
+		"prefix": "notes.",
+		"nonmatchingPrefix": "note_",
+		"timing": "Hourly",
+		"queue": "notes-scheduled",
+		"error": "fixture scheduled failure",
+		"unknownStatus": "sleeping",
+		"historyLimit": 1
+	},
+	"maintenance": {
+		"owner": "social",
+		"schedule": "social.review",
+		"job": "social.review",
+		"waitingWhenRefused": 1,
+		"waitingAfterRemoval": 0
+	}
+}

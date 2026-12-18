@@ -1,0 +1,68 @@
+/** Verifies the real demo in an isolated agent-owned Chrome context and always closes it. */
+import { createRequire } from 'node:module';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const modules = process.env.DB3_BROWSER_MODULES;
+if (!modules) throw new Error('Set DB3_BROWSER_MODULES to an installed Playwright node_modules directory.');
+const require = createRequire(path.join(modules, '../package.json'));
+const { chromium } = require('playwright');
+const url = process.env.DB3_DEMO_URL || 'http://127.0.0.1:3002';
+const artifacts = path.resolve('output/playwright');
+await fs.mkdir(artifacts, { recursive: true });
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let context;
+try {
+	context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+	const page = await context.newPage();
+	const errors = [];
+	page.on('pageerror', error => errors.push(error.message));
+	page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
+	page.on('console', message => { if (message.type() === 'error' || /hydration.*mismatch/i.test(message.text())) errors.push(message.text()); });
+	await page.goto(url, { waitUntil: 'domcontentloaded' });
+	await page.waitForFunction(() => document.documentElement.dataset.hydrated === 'true');
+	await page.getByRole('heading', { name: 'A working Rust workspace.' }).waitFor();
+	await page.getByRole('button', { name: 'Enter demo workspace', exact: true }).click();
+	await page.getByRole('button', { name: 'Create a note', exact: true }).waitFor();
+	await page.getByRole('button', { name: 'Create a note', exact: true }).click();
+	const title = `Browser proof ${Date.now()}`;
+	await page.getByPlaceholder('Note title', { exact: true }).fill(title);
+	await page.getByPlaceholder('What are you working on?', { exact: true }).fill('The Rust backend runs bounded async work. The same Vue tree renders on the server and hydrates in Chrome.');
+	await page.getByRole('button', { name: 'Save note', exact: true }).click();
+	const note = page.locator('article.note').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+	await note.waitFor();
+	await note.getByRole('button', { name: 'Summarize with AI', exact: true }).click();
+	await note.locator('.summary').getByText(/^Demo summary:/).waitFor({ timeout: 15000 });
+	assert.equal(await note.locator('.pill').innerText(), 'ready');
+	await page.getByRole('button', { name: 'AI studio', exact: true }).click();
+	await page.getByPlaceholder('Summarize my notes, or ask a question…', { exact: true }).fill('What notes are in my workspace?');
+	await page.getByRole('button', { name: 'Run agent', exact: true }).click();
+	await page.locator('pre.answer').filter({ hasText: title }).waitFor({ timeout: 15000 });
+	await page.getByRole('button', { name: 'Files', exact: true }).click();
+	await page.locator('input[type=file]').setInputFiles({ name: 'browser-proof.txt', mimeType: 'text/plain', buffer: Buffer.from('A real browser upload through Rust media storage.') });
+	await page.getByText('browser-proof.txt', { exact: true }).waitFor();
+	await page.getByRole('button', { name: 'Flows', exact: true }).click();
+	await page.getByPlaceholder('Try some text', { exact: true }).fill('  Browser    workflow proof  ');
+	await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
+	await page.locator('pre.answer').filter({ hasText: 'Browser workflow proof' }).waitFor();
+	await page.getByRole('button', { name: 'Inbox', exact: true }).click();
+	await page.getByText('AI summary ready', { exact: true }).first().waitFor();
+	await page.reload({ waitUntil: 'domcontentloaded' });
+	await page.waitForFunction(() => document.documentElement.dataset.hydrated === 'true');
+	await page.getByRole('heading', { name: title, exact: true }).waitFor();
+	await page.screenshot({ path: path.join(artifacts, 'db3-rust-demo-desktop.png'), fullPage: true });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.waitForFunction(() => window.innerWidth === 390);
+	assert.equal(await page.locator('.shell').count(), 1, 'Hydration must retain one app root.');
+	assert.equal(await page.locator('.sidebar').count(), 1, 'Responsive navigation must not duplicate.');
+	await page.screenshot({ path: path.join(artifacts, 'db3-rust-demo-mobile.png'), fullPage: false, animations: 'disabled' });
+	assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Mobile layout must not overflow horizontally.');
+	assert.deepEqual(errors, [], 'Browser must have no runtime or hydration errors.');
+	console.log(JSON.stringify({ verified: ['server HTML', 'Vue hydration', 'sign-in', 'field CRUD', 'durable AI job', 'live updates', 'AI tools', 'upload', 'inbox', 'flow', 'reload', 'responsive layout'], artifacts }));
+} finally {
+	await context?.close();
+	await browser.close();
+	assert.equal(browser.isConnected(), false);
+	console.log('Closed the dedicated Codex Chrome testing context and browser.');
+}

@@ -1,0 +1,298 @@
+[package]
+autotests = false
+name = "db3-app"
+description = "Service-owned application framework for Rust db3 applications"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+db3-pure = { version = "=0.1.0", path = "../pure" }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util", "io-std"] }
+futures-util = "0.3"
+url = "2"
+percent-encoding = "2"
+sqlx = { version = "0.8", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+serde_cbor_2 = { version = "0.13.0", optional = true }
+serde = { version = "1", features = ["derive"] }
+indexmap = { version = "2", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "brotli", "deflate"] }
+regex = "1"
+tiktoken-rs = "0.12.1"
+jsonschema = { version = "0.33", default-features = false }
+redis = { version = "0.32", optional = true, default-features = false, features = ["tokio-comp", "connection-manager"] }
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+image-webp = { version = "0.2.4", optional = true }
+soundkit-avif = { version = "=0.14.0", optional = true }
+soundkit-heif = { version = "=0.14.0", optional = true }
+rusty_av1d = { version = "=1.2.0", default-features = false, optional = true }
+webp-rust = { version = "=0.5.0", optional = true }
+sha2 = { version = "0.10", features = ["oid"] }
+sha1 = "0.10"
+hmac = "0.12"
+data-encoding = "2"
+hkdf = "0.12"
+rsa = "0.9"
+cap-std = "3"
+rust-s3 = { version = "0.38", optional = true, default-features = false, features = ["tokio-rustls-tls-ring"] }
+quick-xml = { version = "0.41", optional = true, features = ["serialize"] }
+zip = { version = "9.9", optional = true, default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tokio-util = { version = "0.7", features = ["io"] }
+ulid = "1"
+unicode-segmentation = "1.14.0"
+aes-gcm = "0.10"
+p256 = { version = "0.13.2", optional = true, default-features = false, features = ["ecdh", "ecdsa"] }
+scrypt = { version = "0.11", default-features = false }
+base64 = "0.22"
+rand = "0.8"
+zeroize = "1.9"
+webauthn-rs = { version = "=0.6.3", optional = true, default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation", "danger-credential-internals"] }
+subtle = "2.6"
+hex = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["now", "serde"] }
+chrono-tz = "0.10"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+
+[[test]]
+name = "active_record"
+path = "src/db/tests/active_record.rs"
+
+[[test]]
+name = "app_installation"
+path = "src/apps/installation/tests/runtime.rs"
+
+[[test]]
+name = "app_hooks"
+path = "src/apps/installation/tests/hooks.rs"
+
+[[test]]
+name = "app_plugins"
+path = "src/apps/installation/tests/plugins.rs"
+
+[[test]]
+name = "queue_runtime"
+path = "src/queue/tests/runtime.rs"
+
+[[test]]
+name = "mail_environment"
+path = "src/mail/tests/environment.rs"
+
+[[test]]
+name = "scheduler_runtime"
+path = "src/scheduler/tests/runtime.rs"
+
+[[test]]
+name = "runtime_composition"
+path = "src/apps/tests/runtime_composition.rs"
+
+[[test]]
+name = "field_lifecycle"
+path = "src/db/tests/field_lifecycle.rs"
+
+[[test]]
+name = "secret_storage"
+path = "src/db/tests/secret_storage.rs"
+
+[[test]]
+name = "field_storage"
+path = "src/db/tests/field_storage.rs"
+
+[[test]]
+name = "link_fields"
+path = "src/db/tests/link_fields.rs"
+
+[[test]]
+name = "serializer_records"
+path = "src/serialization/tests/records.rs"
+
+[[test]]
+name = "serializer_bounded"
+path = "src/serialization/tests/bounded_records.rs"
+
+[[test]]
+name = "serializer_wire"
+path = "src/serialization/tests/wire.rs"
+
+[[test]]
+name = "media_runtime"
+path = "src/media/tests/runtime.rs"
+
+[[test]]
+name = "media_resumable"
+path = "src/media/tests/resumable.rs"
+
+[[test]]
+name = "spreadsheet_rows"
+path = "src/media/tests/rows.rs"
+
+[[test]]
+name = "db_connection"
+path = "src/db/tests/connection.rs"
+
+[[test]]
+name = "auth_runtime"
+path = "src/auth/tests/runtime.rs"
+
+[[test]]
+name = "in_app_runtime"
+path = "src/in_app/tests/runtime.rs"
+
+[[test]]
+name = "notification_runtime"
+path = "src/notifications/tests/runtime.rs"
+
+[[test]]
+name = "flows_runtime"
+path = "src/flows/tests/runtime.rs"
+
+[[test]]
+name = "flows_graph_runtime"
+path = "src/flows/tests/graph_runtime.rs"
+
+[[test]]
+name = "graph_file_store"
+path = "src/flows/tests/graph_file_store.rs"
+
+[[test]]
+name = "ai_runtime"
+path = "src/ai/tests/runtime.rs"
+
+[[test]]
+name = "ai_queued"
+path = "src/ai/tests/queued.rs"
+
+[[test]]
+name = "websocket_runtime"
+path = "src/websocket/tests/runtime.rs"
+
+[[test]]
+name = "web_push_runtime"
+path = "src/push/tests/runtime.rs"
+required-features = ["web-push"]
+
+[[test]]
+name = "db_transactions"
+path = "src/db/tests/transactions.rs"
+
+[[test]]
+name = "app_rollback"
+path = "src/apps/installation/tests/rollback.rs"
+
+[features]
+default = ["image-avif", "redis-cache", "s3-storage", "spreadsheet-xlsx"]
+image-processing = ["dep:image", "dep:image-webp", "dep:webp-rust"]
+image-avif = ["image-processing", "dep:soundkit-avif", "dep:soundkit-heif", "dep:rusty_av1d"]
+redis-cache = ["dep:redis"]
+redis-queue = ["dep:redis"]
+s3-storage = ["dep:rust-s3", "dep:quick-xml"]
+spreadsheet-xlsx = ["dep:zip", "dep:quick-xml"]
+web-push = ["dep:p256"]
+passkeys = ["dep:serde_cbor_2", "dep:webauthn-rs"]
+redis-integration = ["redis-cache"]
+
+[[test]]
+name = "cache_value_policy"
+path = "src/cache/tests/value_policy.rs"
+
+[[test]]
+name = "cache_value_ownership"
+path = "src/cache/tests/value_ownership.rs"
+
+[[test]]
+name = "cache_redis"
+path = "src/cache/tests/redis.rs"
+required-features = ["redis-integration"]
+
+[[test]]
+name = "queue_redis"
+path = "src/queue/tests/redis.rs"
+required-features = ["redis-queue"]
+
+[[test]]
+name = "db_query_lifecycle"
+path = "src/db/tests/query_lifecycle.rs"
+
+[[test]]
+name = "db_schema"
+path = "src/db/migrations/tests/runtime_schema.rs"
+
+[[test]]
+name = "db_field_settings"
+path = "src/db/tests/field_settings.rs"
+
+[[test]]
+name = "db_numeric_fields"
+path = "src/db/tests/numeric_fields_contract.rs"
+
+[[test]]
+name = "db_choice_fields"
+path = "src/db/tests/choice_fields_contract.rs"
+
+[[test]]
+name = "db_uuid_fields"
+path = "src/db/tests/uuid_fields_contract.rs"
+
+[[test]]
+name = "db_json_fields"
+path = "src/db/tests/json_fields_contract.rs"
+
+[[test]]
+name = "db_list_fields"
+path = "src/db/tests/list_fields_contract.rs"
+
+[[test]]
+name = "db_url_fields"
+path = "src/db/tests/url_fields_contract.rs"
+
+[[test]]
+name = "db_text_fields"
+path = "src/db/tests/text_fields_contract.rs"
+
+[[test]]
+name = "db_email_fields"
+path = "src/db/tests/email_fields_contract.rs"
+
+[[test]]
+name = "db_ulid_fields"
+path = "src/db/tests/ulid_fields_contract.rs"
+
+[[test]]
+name = "db_timestamp_fields"
+path = "src/db/tests/timestamp_fields_contract.rs"
+
+[[test]]
+name = "db_validation_fields"
+path = "src/db/tests/validation_fields_contract.rs"
+
+[[test]]
+name = "db_password_fields"
+path = "src/db/tests/password_fields_contract.rs"
+
+[[test]]
+name = "db_encrypted_json"
+path = "src/db/tests/encrypted_json_contract.rs"
+
+[[test]]
+name = "db_link_fields"
+path = "src/db/tests/link_fields_contract.rs"
+
+[[test]]
+name = "db_vector_fields"
+path = "src/db/tests/vector_dialect_contract.rs"
+
+[[test]]
+name = "storage_disks"
+path = "src/storage/tests/named_disks.rs"
+
+[[test]]
+name = "request_values"
+path = "src/server/tests/request_values.rs"
+
+[[test]]
+name = "application_url"
+path = "src/url/tests/application_url.rs"

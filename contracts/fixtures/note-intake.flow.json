@@ -1,0 +1,140 @@
+{
+	"schemaVersion": 2,
+	"id": "01JD7V0Q8M4V7K9R2S6T3W5X1Y",
+	"name": "note-intake",
+	"title": "Note intake",
+	"inputs": {
+		"visibility": {
+			"type": "string",
+			"default": "private"
+		},
+		"body": {
+			"type": "string",
+			"required": true
+		}
+	},
+	"outputs": {
+		"normalised": {
+			"type": "string",
+			"value": "{{normalise.body}}"
+		},
+		"saved": {
+			"type": "string",
+			"value": "{{archive.saved}}"
+		},
+		"summary": {
+			"type": "string",
+			"value": "{{summarise.summary}}"
+		},
+		"review": {
+			"type": "string",
+			"value": "{{review.saved}}"
+		}
+	},
+	"triggers": {
+		"intake": {
+			"type": "trigger.form",
+			"config": {
+				"title": "Add note"
+			}
+		},
+		"daily": {
+			"type": "trigger.schedule",
+			"config": {
+				"every": "day",
+				"at": "07:30",
+				"timezone": "Europe/London",
+				"input": { "body": "Scheduled Notes check-in" }
+			}
+		},
+		"web": {
+			"type": "trigger.webhook",
+			"config": {
+				"token": {
+					"secret": "NOTE_INTAKE_TOKEN"
+				}
+			}
+		}
+	},
+	"steps": {
+		"normalise": {
+			"type": "notes.normalise",
+			"config": {
+				"body": "{{input.body}}"
+			}
+		},
+		"route": {
+			"type": "control.switch",
+			"config": {
+				"value": "{{input.visibility}}",
+				"cases": [
+					"summary"
+				]
+			}
+		},
+		"summarise": {
+			"type": "notes.summary",
+			"config": {
+				"body": "{{normalise.body}}"
+			}
+		},
+		"private": {
+			"type": "notes.record",
+			"config": {
+				"label": "private"
+			}
+		},
+		"review": {
+			"type": "notes.record",
+			"config": {
+				"label": "review: {{summarise.error.message}}"
+			}
+		},
+		"archive": {
+			"type": "notes.record",
+			"config": {
+				"label": "stored {{normalise.body}}"
+			}
+		}
+	},
+	"edges": [
+		[
+			"input",
+			"normalise"
+		],
+		[
+			"normalise",
+			"route"
+		],
+		[
+			"route.summary",
+			"summarise"
+		],
+		[
+			"route.other",
+			"private"
+		],
+		[
+			"summarise.error",
+			"review"
+		],
+		[
+			"summarise",
+			"archive"
+		],
+		[
+			"private",
+			"archive"
+		],
+		[
+			"review",
+			"archive"
+		]
+	],
+	"layout": {
+		"normalise": [
+			0,
+			0
+		]
+	}
+}

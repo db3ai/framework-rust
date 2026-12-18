@@ -1,0 +1,16 @@
+{
+	"version": 1,
+	"table": "portable_migration_notes",
+	"initial": {
+		"id": "20261211000100_create_notes",
+		"up": "CREATE TABLE portable_migration_notes (id BIGINT NOT NULL PRIMARY KEY, title VARCHAR(80) NOT NULL) ENGINE=InnoDB"
+	},
+	"expand": {
+		"id": "20261211000200_add_editor_note",
+		"up": "ALTER TABLE portable_migration_notes ADD COLUMN editor_note VARCHAR(80) NULL",
+		"down": "ALTER TABLE portable_migration_notes DROP COLUMN editor_note"
+	},
+	"existing": {"id": 101, "title": "Saved before the upgrade"},
+	"olderWriter": {"id": 202, "title": "Written by the previous release"},
+	"annotation": "Edit following the upgrade"
+}

@@ -1,0 +1,6 @@
+[package]
+name = "db3-pure"
+description = "Environment-independent utilities for the Rust db3 framework"
+edition.workspace = true
+license.workspace = true
+version.workspace = true

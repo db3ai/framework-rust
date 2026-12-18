@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="no-referrer">
+	<meta name="robots" content="noindex">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+	<title>Password recovery · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<script type="module" src="/auth/recovery.mjs"></script>
+</head>
+<body>
+	<main class="card">
+		<a class="brand" href="/">db3 Notes</a>
+		<section id="request">
+			<h1 tabindex="-1">Reset your password</h1>
+			<p>Enter your email to request a reset code.</p>
+			<form id="request-form" method="post">
+				<fieldset disabled>
+					<label for="email">Email</label>
+					<input id="email" name="email" type="email" autocomplete="email" required maxlength="255">
+					<button type="submit">Send reset code</button>
+				</fieldset>
+			</form>
+			<p id="request-status" role="status"></p>
+			<a href="#reset">I have a reset code</a>
+		</section>
+		<section id="reset" hidden>
+			<h1 tabindex="-1">Set a new password</h1>
+			<p>Enter the code you received and choose a new password.</p>
+			<form id="reset-form" method="post">
+				<fieldset disabled>
+					<label for="token">Reset code</label>
+					<input id="token" name="token" autocomplete="one-time-code" spellcheck="false" autocapitalize="none" required maxlength="4096">
+					<label for="password">New password</label>
+					<input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" aria-describedby="password-length">
+					<p id="password-length" class="hint">Use at least 12 characters.</p>
+					<label for="confirm">Confirm password</label>
+					<input id="confirm" name="confirm" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+					<button type="submit">Change password</button>
+				</fieldset>
+			</form>
+			<p id="reset-error" role="alert"></p>
+			<a href="#request">Request a new code</a>
+		</section>
+		<section id="complete" hidden>
+			<h1 tabindex="-1">Password changed</h1>
+			<p>Sign in with your new password.</p>
+		</section>
+		<p class="back"><a href="/#login">Back to sign in</a></p>
+	</main>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+	"version": 1,
+	"action": "uninstall",
+	"competingAction": "disable",
+	"refusal": "Still in use",
+	"status": { "draining": 503, "competing": 409, "anonymous": 401, "forbidden": 403, "unknownAction": 400, "unavailable": 404 },
+	"workspaceCatalogue": {
+		"manifest": {
+			"id": "workspace_notes",
+			"name": "Workspace Notes",
+			"version": "1.0.0",
+			"apiVersion": 1,
+			"description": "A private memo per workspace.",
+			"plugin": { "scope": "organization" },
+			"navigation": [{ "id": "memo", "label": "Memo", "path": "" }]
+		},
+		"registered": true,
+		"models": [],
+		"routes": [
+			{ "method": "GET", "path": "/api/apps/workspace_notes/workspaces/:organization/memo" },
+			{ "method": "PUT", "path": "/api/apps/workspace_notes/workspaces/:organization/memo" },
+			{ "method": "POST", "path": "/api/apps/workspace_notes/workspaces/:organization/files" },
+			{ "method": "GET", "path": "/api/apps/workspace_notes/workspaces/:organization/files/:file" },
+			{ "method": "POST", "path": "/api/apps/workspace_notes/workspaces/:organization/storage/file" },
+			{ "method": "GET", "path": "/api/apps/workspace_notes/workspaces/:organization/storage/file" },
+			{ "method": "POST", "path": "/api/apps/workspace_notes/workspaces/:organization/storage/import" }
+		],
+		"jobs": [],
+		"schedules": []
+	},
+	"notes": [
+		{ "action": "disable", "state": "disabled", "ready": false },
+		{ "action": "enable", "state": "enabled", "ready": true },
+		{ "action": "uninstall", "state": "uninstalled", "ready": false },
+		{ "action": "install", "state": "enabled", "ready": true }
+	]
+}

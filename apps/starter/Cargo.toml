@@ -1,0 +1,13 @@
+[package]
+name = "db3-starter-rust"
+description = "Runnable example for the Rust db3 framework"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+db3-app = { path = "../../packages/app", default-features = false }
+db3-http-axum = { path = "../../packages/http-axum" }
+db3-example-hello = { path = "apps/hello" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }

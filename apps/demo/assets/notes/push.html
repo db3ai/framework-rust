@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="no-referrer">
+	<meta name="robots" content="noindex">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+	<title>Device notifications · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<script type="module" src="/notes/push.mjs"></script>
+</head>
+<body>
+	<main class="card">
+		<a class="brand" href="/">db3 Notes</a>
+		<h1>Device notifications</h1>
+		<p id="push-status" role="status">Loading device settings…</p>
+		<section id="devices" aria-label="Device settings" hidden>
+			<button id="enable-push" type="button">Enable on this browser</button>
+			<button id="disable-push" type="button">Turn off on this browser</button>
+			<h2>Enrolled devices</h2>
+			<ul id="device-list"></ul>
+			<form id="review-form">
+				<fieldset>
+					<label for="review-note">Saved note</label>
+					<select id="review-note" required>
+						<option value="">Choose a note</option>
+					</select>
+					<button id="send-review" type="submit">Send a review notice</button>
+				</fieldset>
+			</form>
+		</section>
+		<p class="back"><a href="/#notes">Back to Notes</a></p>
+	</main>
+</body>
+</html>

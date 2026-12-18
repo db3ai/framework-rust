@@ -1,0 +1,16 @@
+{
+	"index": {
+		"title": "Notes guide",
+		"description": "Learn how to ask the Notes assistant about a saved note."
+	},
+	"assistant": {
+		"title": "Ask the Notes assistant",
+		"description": "Ask questions about a saved note and pick up the conversation later.",
+		"steps": [
+			"Sign in and save a note.",
+			"Open the Notes assistant and choose your saved note.",
+			"Send a question about the note. Reopen the conversation later to continue."
+		]
+	},
+	"missingTitle": "Guide page not found"
+}

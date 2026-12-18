@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="strict-origin-when-cross-origin">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; style-src 'self' https://accounts.google.com/gsi/style">
+	<title>Merge accounts · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<script type="module" src="/auth/merge.mjs"></script>
+</head>
+<body>
+	<main class="card">
+		<a class="brand" href="/">db3 Notes</a>
+		<h1>Merge accounts</h1>
+		<p id="destination-line" hidden>Keep <strong id="destination"></strong></p>
+		<p id="merge-status" role="status">Loading account settings…</p>
+		<p id="merge-error" role="alert"></p>
+		<section id="source-step" hidden>
+			<h2 tabindex="-1">Sign in to the account you want to merge</h2>
+			<form id="source-form" method="post">
+				<fieldset>
+					<label for="source-email">Source email</label>
+					<input id="source-email" name="email" type="email" autocomplete="section-source username" required maxlength="255">
+					<label for="source-password">Source password</label>
+					<input id="source-password" name="password" type="password" autocomplete="section-source current-password" required minlength="12" maxlength="128">
+					<button type="submit">Verify source account</button>
+				</fieldset>
+			</form>
+			<div id="merge-google" hidden></div>
+		</section>
+		<section id="factor-step" hidden>
+			<h2 tabindex="-1">Verify the source account’s second factor</h2>
+			<form id="factor-form" method="post">
+				<fieldset>
+					<label for="source-code">Authenticator or recovery code</label>
+					<input id="source-code" name="code" autocomplete="one-time-code" required minlength="6" maxlength="20">
+					<button type="submit">Verify code</button>
+				</fieldset>
+			</form>
+		</section>
+		<section id="confirm-step" hidden>
+			<h2 tabindex="-1">Confirm account merge</h2>
+			<p>Merge from <strong id="source"></strong></p>
+			<p>The source account will be closed. Its notes, attachments and history will move to the account you’re keeping.</p>
+			<form id="confirm-form" method="post">
+				<fieldset>
+					<label class="check"><input type="checkbox" required> I want to close the source account and move its data</label>
+					<button type="submit">Merge accounts</button>
+				</fieldset>
+			</form>
+		</section>
+		<section id="success-step" hidden>
+			<h2 tabindex="-1">Accounts merged</h2>
+			<p>Your transferred notes are ready in the notebook.</p>
+		</section>
+		<p class="back"><a id="merge-back" href="/">Back to Notes</a> <button id="cancel-merge" type="button" class="text-button" hidden>Cancel merge</button></p>
+	</main>
+</body>
+</html>

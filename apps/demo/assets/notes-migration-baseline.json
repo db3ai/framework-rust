@@ -1,0 +1,71 @@
+[
+	{
+		"name": "demo_note_attachments",
+		"columns": [
+			{"name":"file_id","type":"char(26)","nullable":false,"primary":true,"unique":false},
+			{"name":"note_id","type":"char(26)","nullable":false,"primary":false,"unique":false}
+		],
+		"indexes": [{"name":"note_id","columns":[{"name":"note_id"},{"name":"file_id"}],"unique":false,"type":"normal"}],
+		"foreignKeys": [{"name":"","column":"note_id","referencesTable":"demo_notes","referencesColumn":"id","onDelete":"RESTRICT","onUpdate":"RESTRICT"},{"name":"","column":"file_id","referencesTable":"db3_media_files","referencesColumn":"id","onDelete":"CASCADE","onUpdate":"RESTRICT"}]
+	},
+	{
+		"name": "collaboration_access",
+		"columns": [
+			{"name":"id","type":"char(26)","nullable":false,"primary":true,"unique":false},
+			{"name":"key","type":"varchar(255)","nullable":false,"primary":false,"unique":true}
+		],
+		"indexes": [{"name":"key","columns":[{"name":"key"}],"unique":true,"type":"normal"}],
+		"foreignKeys": []
+	},
+	{
+		"name": "collaboration_rooms",
+		"columns": [
+			{"name":"id","type":"char(26)","nullable":false,"primary":true,"unique":false},
+			{"name":"name","type":"varchar(255)","nullable":false,"primary":false,"unique":true},
+			{"name":"contents","type":"json","nullable":false,"primary":false,"unique":false}
+		],
+		"indexes": [{"name":"name","columns":[{"name":"name"}],"unique":true,"type":"normal"}],
+		"foreignKeys": []
+	},
+	{
+		"name": "notes_ai_output_holds",
+		"columns": [
+			{"name":"id","type":"char(26)","nullable":false,"primary":true,"unique":false},
+			{"name":"note_id","type":"char(26)","nullable":false,"primary":false,"unique":false},
+			{"name":"owner_id","type":"char(26)","nullable":false,"primary":false,"unique":false},
+			{"name":"provider","type":"varchar(32)","nullable":false,"primary":false,"unique":false},
+			{"name":"model","type":"varchar(255)","nullable":false,"primary":false,"unique":false},
+			{"name":"request_id","type":"char(26)","nullable":true,"primary":false,"unique":false},
+			{"name":"root_request_id","type":"char(26)","nullable":true,"primary":false,"unique":false},
+			{"name":"state","type":"varchar(16)","nullable":false,"primary":false,"unique":false},
+			{"name":"held_tokens","type":"int unsigned","nullable":false,"primary":false,"unique":false},
+			{"name":"reported_tokens","type":"int unsigned","nullable":true,"primary":false,"unique":false},
+			{"name":"provider_status","type":"int unsigned","nullable":true,"primary":false,"unique":false},
+			{"name":"created_at","type":"datetime(3)","nullable":false,"primary":false,"unique":false},
+			{"name":"settled_at","type":"datetime(3)","nullable":true,"primary":false,"unique":false},
+			{"name":"reconcile_after_ms","type":"bigint unsigned","nullable":true,"primary":false,"unique":false}
+		],
+		"indexes": [{"name":"note_id","columns":[{"name":"note_id"}],"unique":false,"type":"normal"}],
+		"foreignKeys": []
+	},
+	{
+		"name": "demo_note_embeddings",
+		"columns": [
+			{"name":"note_id","type":"char(26)","nullable":false,"primary":true,"unique":false},
+			{"name":"input_hash","type":"binary(32)","nullable":false,"primary":false,"unique":false},
+			{"name":"model","type":"varchar(255)","nullable":false,"primary":false,"unique":false},
+			{"name":"embedding","type":"vector(1536)","nullable":false,"primary":false,"unique":false}
+		],
+		"indexes": [{"name":"note_cosine","columns":[{"name":"embedding"}],"unique":false,"type":"vector"}],
+		"foreignKeys": [{"name":"","column":"note_id","referencesTable":"demo_notes","referencesColumn":"id","onDelete":"CASCADE","onUpdate":"RESTRICT"}]
+	},
+	{
+		"name": "users",
+		"columns": [
+			{"name":"notes_view","type":"varchar(4)","nullable":true,"primary":false,"unique":false},
+			{"name":"notes_lifecycle_stage","type":"varchar(32)","nullable":true,"primary":false,"unique":false}
+		],
+		"indexes": [],
+		"foreignKeys": []
+	}
+]

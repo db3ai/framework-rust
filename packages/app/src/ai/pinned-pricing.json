@@ -1,0 +1,232 @@
+{
+	"version": "db3-openai-dfa4438bbd3e0999",
+	"source": "TypeScript packages/app/src/ai/modelPricing.ts",
+	"models": {
+		"gpt-4.1-mini": {
+			"inputUSDPer1M": 0.4,
+			"cachedInputUSDPer1M": 0.1,
+			"outputUSDPer1M": 1.6
+		},
+		"gpt-6.2-astra": {
+			"serviceTierMultipliers": {
+				"fast": 2,
+				"priority": 2,
+				"ultrafast": 3
+			},
+			"serviceTierMultiplierChanges": {
+				"ultrafast": {
+					"effectiveAt": "2027-03-01T08:00:00Z",
+					"multiplier": 6
+				}
+			},
+			"inputUSDPer1M": 8,
+			"cachedInputUSDPer1M": 0.4,
+			"outputUSDPer1M": 40,
+			"cacheWriteInputMultiplier": 1.25,
+			"cacheWrite12hInputMultiplier": 2.5,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-6.2-sol": {
+			"serviceTierMultipliers": {
+				"fast": 2,
+				"priority": 2,
+				"ultrafast": 3
+			},
+			"serviceTierMultiplierChanges": {
+				"ultrafast": {
+					"effectiveAt": "2027-03-01T08:00:00Z",
+					"multiplier": 6
+				}
+			},
+			"inputUSDPer1M": 2,
+			"cachedInputUSDPer1M": 0.1,
+			"outputUSDPer1M": 10,
+			"cacheWriteInputMultiplier": 1.25,
+			"cacheWrite12hInputMultiplier": 2.5,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-6-astra": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2,
+				"ultrafast": 6
+			},
+			"inputUSDPer1M": 10,
+			"cachedInputUSDPer1M": 1,
+			"outputUSDPer1M": 50,
+			"cacheWriteInputMultiplier": 1.25,
+			"cacheWrite12hInputMultiplier": 2.5,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-6.1-sol": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2,
+				"ultrafast": 6
+			},
+			"inputUSDPer1M": 2,
+			"cachedInputUSDPer1M": 0.1,
+			"outputUSDPer1M": 10,
+			"cacheWriteInputMultiplier": 1.25,
+			"cacheWrite12hInputMultiplier": 2.5,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-6-sol": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2
+			},
+			"inputUSDPer1M": 2,
+			"cachedInputUSDPer1M": 0.2,
+			"outputUSDPer1M": 10,
+			"cacheWriteInputMultiplier": 1.25,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-6-luna": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2
+			},
+			"inputUSDPer1M": 0.1,
+			"cachedInputUSDPer1M": 0.01,
+			"outputUSDPer1M": 0.5,
+			"cacheWriteInputMultiplier": 1.25,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.6-sol": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2
+			},
+			"inputUSDPer1M": 4,
+			"cachedInputUSDPer1M": 0.4,
+			"outputUSDPer1M": 20,
+			"cacheWriteInputMultiplier": 1.25,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.6-terra": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2
+			},
+			"inputUSDPer1M": 2,
+			"cachedInputUSDPer1M": 0.2,
+			"outputUSDPer1M": 12,
+			"cacheWriteInputMultiplier": 1.25,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.6-luna": {
+			"serviceTierMultipliers": {
+				"flex": 0.5,
+				"fast": 2,
+				"priority": 2
+			},
+			"inputUSDPer1M": 0.2,
+			"cachedInputUSDPer1M": 0.02,
+			"outputUSDPer1M": 1.2,
+			"cacheWriteInputMultiplier": 1.25,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.5": {
+			"inputUSDPer1M": 5,
+			"cachedInputUSDPer1M": 0.5,
+			"outputUSDPer1M": 30,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.5-pro": {
+			"inputUSDPer1M": 30,
+			"cachedInputUSDPer1M": null,
+			"outputUSDPer1M": 180,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.4": {
+			"inputUSDPer1M": 2.5,
+			"cachedInputUSDPer1M": 0.25,
+			"outputUSDPer1M": 15,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"gpt-5.4-mini": {
+			"inputUSDPer1M": 0.75,
+			"cachedInputUSDPer1M": 0.075,
+			"outputUSDPer1M": 4.5
+		},
+		"gpt-5.4-nano": {
+			"inputUSDPer1M": 0.2,
+			"cachedInputUSDPer1M": 0.02,
+			"outputUSDPer1M": 1.25
+		},
+		"gpt-5.4-pro": {
+			"inputUSDPer1M": 30,
+			"cachedInputUSDPer1M": null,
+			"outputUSDPer1M": 180,
+			"longContextInputTokenThreshold": 272000,
+			"longContextInputMultiplier": 2,
+			"longContextOutputMultiplier": 1.5
+		},
+		"text-embedding-3-small": {
+			"inputUSDPer1M": 0.02,
+			"cachedInputUSDPer1M": null,
+			"outputUSDPer1M": null
+		},
+		"text-embedding-3-large": {
+			"inputUSDPer1M": 0.13,
+			"cachedInputUSDPer1M": null,
+			"outputUSDPer1M": null
+		},
+		"text-embedding-ada-002": {
+			"inputUSDPer1M": 0.1,
+			"cachedInputUSDPer1M": null,
+			"outputUSDPer1M": null
+		}
+	},
+	"images": {
+		"gpt-image-2.5-flare": {
+			"textInputUSDPer1M": 5,
+			"cachedTextInputUSDPer1M": 1.25,
+			"imageInputUSDPer1M": 8,
+			"cachedImageInputUSDPer1M": 2,
+			"imageOutputUSDPer1M": 30
+		},
+		"gpt-image-2": {
+			"textInputUSDPer1M": 5,
+			"cachedTextInputUSDPer1M": 1.25,
+			"imageInputUSDPer1M": 8,
+			"cachedImageInputUSDPer1M": 2,
+			"imageOutputUSDPer1M": 30
+		}
+	},
+	"hostedTools": {
+		"web_search_call": 0.01,
+		"file_search_call": 0.0025
+	}
+}

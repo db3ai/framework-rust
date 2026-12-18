@@ -1,0 +1,23 @@
+{
+	"currency": "usd",
+	"graceDays": 3,
+	"newAccountSpendLimit": 0,
+	"platformFee": { "amount": 10, "label": "Notes workspace fee" },
+	"credits": {
+		"ai": { "label": "Notes AI credits", "packs": { "notes-20": { "credits": 20, "amount": 100 } }, "autoTopUp": { "below": 10, "pack": "notes-20" }, "fromCost": { "minorPerCredit": 1, "markup": 0.2 } },
+		"search": { "label": "Notes research credits", "packs": {} }
+	},
+	"plans": {
+		"notes-basic": { "label": "Notes Basic", "price": "plan.notes-basic", "credits": { "ai": 30 } },
+		"notes-pro": { "label": "Notes Pro", "price": "plan.notes-pro", "credits": { "search": 7, "ai": 50 }, "upfront": true }
+	},
+	"prices": {
+		"plan.notes-basic": { "per": "month", "amount": 672, "label": "Notes Basic" },
+		"plan.notes-pro": { "per": "month", "amount": 1344, "label": "Notes Pro" },
+		"worker.small": { "per": "month", "amount": 672, "label": "Notes worker, small" },
+		"worker.medium": { "per": "month", "amount": 1344, "label": "Notes worker, medium" },
+		"monitor.daily": { "per": "day", "amount": 5, "label": "Scheduled note monitor" },
+		"export.use": { "per": "use", "amount": 3, "label": "Notes export" },
+		"export.free": { "per": "use", "amount": 0, "label": "Complimentary Notes export" }
+	}
+}

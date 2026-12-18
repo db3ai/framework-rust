@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="same-origin">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'">
+	<title>Signed-in devices · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<script type="module" src="/auth/sessions.mjs"></script>
+</head>
+<body>
+	<main class="card">
+		<a class="brand" href="/">db3 Notes</a>
+		<h1>Signed-in devices</h1>
+		<p id="session-status" role="status">Loading devices…</p>
+		<p id="session-error" role="alert"></p>
+		<ul id="sessions" aria-label="Active sessions"></ul>
+		<p><button id="revoke-all" type="button" hidden>Sign out everywhere</button></p>
+		<section id="password-settings" aria-labelledby="password-heading" hidden>
+			<h2 id="password-heading">Change password</h2>
+			<p id="password-effect">Changing your password signs you out on every device.</p>
+			<form id="change-password" aria-labelledby="password-heading" aria-describedby="password-effect">
+				<fieldset>
+					<label for="current-password">Current password</label>
+					<input id="current-password" name="currentPassword" type="password" autocomplete="current-password" required maxlength="200">
+					<label for="new-password">New password</label>
+					<input id="new-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" aria-describedby="new-password-hint">
+					<p class="hint" id="new-password-hint">Use at least 12 characters.</p>
+					<button type="submit">Change password</button>
+				</fieldset>
+			</form>
+			<p id="password-error" role="alert"></p>
+		</section>
+		<p class="back"><a href="/">Back to Notes</a></p>
+	</main>
+</body>
+</html>

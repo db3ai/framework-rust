@@ -1,0 +1,38 @@
+.feature-page {
+	width: min(68rem, calc(100% - 2rem));
+}
+
+.feature-layout {
+	display: grid;
+	grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+	gap: 1.5rem;
+}
+
+#feature-navigation h2 {
+	margin: 0.75rem 0 0.35rem;
+	font-size: 0.95rem;
+}
+
+.feature-badge {
+	display: block;
+	margin-top: 0.2rem;
+	color: var(--muted);
+	font-size: 0.8rem;
+	font-weight: 500;
+}
+
+#feature-navigation a {
+	display: block;
+	padding: 0.4rem 0;
+}
+
+#feature-navigation a[aria-current="page"] {
+	font-weight: 700;
+}
+
+@media (max-width: 42rem) {
+	.feature-layout {
+		grid-template-columns: 1fr;
+		gap: 1rem;
+	}
+}

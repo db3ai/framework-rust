@@ -1,0 +1,17 @@
+{
+	"version": 1,
+	"password": {
+		"valid": "correct horse battery staple",
+		"invalid": "incorrect password",
+		"encoded": "scrypt$1$16384$8$1$64$000102030405060708090a0b0c0d0e0f$2d05cd998694307d09324d39091e7dc45d610b22758eed53785ff7350464575493564fea574b76976b7c97ba84a602b4c3cabfc988f8a9dec764aaf978f40d72"
+	},
+	"encryption": {
+		"keyHex": "0707070707070707070707070707070707070707070707070707070707070707",
+		"context": "accounts:credentials",
+		"wrongContext": "accounts:other",
+		"encoded": "security:1:aes-256-gcm:AAECAwQFBgcICQoL:ppKdqZH2n6gEijYlN05VRg:Y6OdH3Zst2tNkIP1miwZiIQRwuFzBxkTOuwG1O-1AWC6TXyW5bpUgA",
+		"expected": { "token": "fixture-token", "enabled": true },
+		"derivationPurpose": "example.signing",
+		"derivedKeyHex": "4a757f030a163575d79beff0c3617af1b788965f2805f3f569da8337573fae0a"
+	}
+}

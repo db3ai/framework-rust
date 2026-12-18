@@ -1,0 +1,14 @@
+{
+	"version": 1,
+	"organization": {"type":"organization","id":"o1"},
+	"otherOrganization": {"type":"organization","id":"o2"},
+	"app": {"type":"app","id":"a1"},
+	"sibling": {"type":"app","id":"a2"},
+	"parents": {"a1":"o1","a2":"o1","foreign":"o2"},
+	"actorId": "person",
+	"workspace": {
+		"name": "Research notes",
+		"sibling": "Release notes",
+		"memo": "Shared release acceptance check"
+	}
+}

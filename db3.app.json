@@ -1,0 +1,34 @@
+{
+	"version": 1,
+	"name": "db3-notes-rust",
+	"build": { "dockerfile": "Dockerfile" },
+	"processes": [
+		{ "name": "web", "kind": "web", "command": ["/app/db3-demo", "--web"], "port": 3000, "health": "/health" },
+		{ "name": "worker", "kind": "worker", "command": ["/app/db3-demo", "--worker"] }
+	],
+	"database": { "engine": "mariadb", "migrate": ["/app/db3-demo", "--migrate"] },
+	"agents": ["/app/db3-demo", "--agents-list"],
+	"local": {
+		"runtime": "rust",
+		"build": ["cargo", "build", "--locked", "-j", "2", "-p", "db3-demo"],
+		"migrate": ["./target/debug/db3-demo", "--migrate"],
+		"test": [
+			"cargo", "test", "--locked", "-j", "2", "-p", "db3-demo", "--lib", "--bins",
+			"--test", "demo_application", "--test", "upload_catalogue", "--test", "cache_value_ownership",
+			"--test", "spreadsheet_rows", "--test", "serializer_bounded", "--test", "serializer_wire",
+			"--test", "auth_policy"
+		],
+		"ready": "db3 Rust demo ready",
+		"processes": {
+			"web": ["./target/debug/db3-demo", "--web"],
+			"worker": ["./target/debug/db3-demo", "--worker"]
+		},
+		"agents": {
+			"list": ["./target/debug/db3-demo", "--agents-list"],
+			"run": ["./target/debug/db3-demo", "agents:run"],
+			"history": ["./target/debug/db3-demo", "agents:history"]
+		}
+	},
+	"storage": { "disks": [{ "name": "local", "mountPath": "/storage/local", "sizeGiB": 1 }] },
+	"env": { "required": ["APP_ORIGIN"] }
+}

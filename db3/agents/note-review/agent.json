@@ -1,0 +1,20 @@
+{
+	"version": 1,
+	"name": "note-review",
+	"title": "Note Review",
+	"description": "Summarise or count words in an excerpt supplied by the caller.",
+	"maxTurns": 3,
+	"context": [
+		{
+			"name": "language",
+			"description": "Preferred language for the review.",
+			"browser": true
+		}
+	],
+	"tools": [
+		{
+			"kind": "function",
+			"name": "note_word_count"
+		}
+	]
+}

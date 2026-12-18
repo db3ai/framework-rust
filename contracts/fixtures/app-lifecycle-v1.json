@@ -1,0 +1,6 @@
+{
+	"version": 1,
+	"dependency": "base",
+	"feature": "reports",
+	"trace": ["start base", "start reports", "stop reports listener", "stop reports cache", "stop base"]
+}

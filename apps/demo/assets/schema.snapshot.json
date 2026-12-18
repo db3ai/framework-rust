@@ -1,0 +1,94 @@
+{
+	"formatVersion": 1,
+	"dialect": "mariadb",
+	"tables": {
+		"demo_notes": {
+			"name": "demo_notes",
+			"columns": {
+				"body": {
+					"name": "body",
+					"sqlType": "longtext",
+					"nullable": false,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"created_at": {
+					"name": "created_at",
+					"sqlType": "timestamp(3)",
+					"nullable": true,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"id": {
+					"name": "id",
+					"sqlType": "char(26)",
+					"nullable": false,
+					"primary": true,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"owner": {
+					"name": "owner",
+					"sqlType": "char(26)",
+					"nullable": false,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"status": {
+					"name": "status",
+					"sqlType": "varchar(16)",
+					"nullable": false,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": "saved",
+					"comment": null
+				},
+				"summary": {
+					"name": "summary",
+					"sqlType": "longtext",
+					"nullable": true,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"title": {
+					"name": "title",
+					"sqlType": "varchar(120)",
+					"nullable": false,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"updated_at": {
+					"name": "updated_at",
+					"sqlType": "timestamp(3)",
+					"nullable": true,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"comment": null
+		}
+	}
+}

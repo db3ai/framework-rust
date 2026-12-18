@@ -1,0 +1,120 @@
+{
+	"definitions": [
+		{
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X20",
+			"name": "note-archive",
+			"inputs": {
+				"label": { "type": "string", "required": true }
+			},
+			"outputs": {
+				"saved": { "type": "string", "value": "{{archive.saved}}" }
+			},
+			"steps": {
+				"archive": { "type": "notes.record", "config": { "label": "{{input.label}}" } }
+			},
+			"edges": [["input", "archive"]]
+		},
+		{
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X21",
+			"name": "note-auto-summary",
+			"inputs": {
+				"body": { "type": "string", "required": true }
+			},
+			"steps": {
+				"summarise": { "type": "notes.summary", "config": { "body": "{{input.body}}" } }
+			},
+			"edges": [["input", "summarise"]]
+		},
+		{
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X22",
+			"name": "note-failing-summary",
+			"inputs": {},
+			"steps": {
+				"summary": { "type": "flow.run", "flow": "note-auto-summary", "config": { "body": "provider unavailable" } }
+			},
+			"edges": [["input", "summary"]]
+		},
+		{
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X23",
+			"name": "note-review",
+			"inputs": {
+				"title": { "type": "string", "required": true }
+			},
+			"outputs": {
+				"saved": { "type": "string", "value": "{{merge.saved}}" },
+				"review": { "type": "string", "value": "{{review.saved}}" }
+			},
+			"steps": {
+				"archive": { "type": "flow.run", "flow": "note-archive", "config": { "label": "{{input.title}}" } },
+				"copy": { "type": "flow.run", "flow": "note-archive", "config": { "label": "Copy" } },
+				"later": { "type": "flow.start", "flow": "note-archive", "config": { "label": "Background note" } },
+				"merge": { "type": "notes.record", "config": { "label": "{{archive.saved}} and {{copy.saved}}" } },
+				"summary": { "type": "flow.run", "flow": "note-failing-summary" },
+				"review": { "type": "notes.record", "config": { "label": "Review: {{summary.error.message}}" } }
+			},
+			"edges": [
+				["input", "archive"],
+				["input", "copy"],
+				["input", "later"],
+				["archive", "merge"],
+				["copy", "merge"],
+				["merge", "summary"],
+				["summary.error", "review"]
+			]
+		},
+		{
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X24",
+			"name": "note-required-summary",
+			"inputs": {},
+			"steps": {
+				"summary": { "type": "flow.run", "flow": "note-failing-summary" },
+				"publish": { "type": "notes.record", "config": { "label": "Published" } }
+			},
+			"edges": [["input", "summary"], ["summary", "publish"]]
+		}
+	],
+	"invalid": {
+		"definition": {
+			"schemaVersion": 2,
+			"id": "01JD7V0Q8M4V7K9R2S6T3W5X25",
+			"name": "note-invalid-calls",
+			"inputs": {},
+			"steps": {
+				"missing": { "type": "flow.run", "flow": "note-missing" },
+				"wrong": { "type": "flow.start", "flow": "note-archive", "config": { "colour": "blue" } },
+				"self": { "type": "flow.run", "flow": "note-invalid-calls" }
+			},
+			"edges": [["input", "missing"], ["input", "wrong"], ["input", "self"]]
+		},
+		"issues": ["steps.missing.flow", "steps.self.flow", "steps.wrong.config.colour", "steps.wrong.config.label"]
+	},
+	"runs": [
+		{
+			"flow": "note-review",
+			"input": { "title": "Meeting notes" },
+			"status": "completed",
+			"output": { "saved": "Meeting notes and Copy", "review": "Review: Provider unavailable." },
+			"steps": {
+				"archive": { "status": "completed", "child": { "status": "completed", "output": { "saved": "Meeting notes" } } },
+				"copy": { "status": "completed", "child": { "status": "completed", "output": { "saved": "Copy" } } },
+				"later": { "status": "completed", "detached": true, "child": { "status": "completed", "output": { "saved": "Background note" } } },
+				"summary": { "status": "failed", "exit": "error", "child": { "status": "failed", "output": null } }
+			}
+		},
+		{
+			"flow": "note-required-summary",
+			"input": {},
+			"status": "failed",
+			"output": null,
+			"steps": {
+				"summary": { "status": "failed", "child": { "status": "failed", "output": null } },
+				"publish": { "status": "pending" }
+			}
+		}
+	]
+}

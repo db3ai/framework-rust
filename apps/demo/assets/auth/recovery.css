@@ -1,0 +1,62 @@
+:root {
+	color-scheme: light dark;
+	font: 16px/1.5 system-ui, sans-serif;
+	--background: light-dark(#f6f7fa, #13151d);
+	--surface: light-dark(#fff, #1c202b);
+	--text: light-dark(#252636, #eef0fb);
+	--muted: light-dark(#555970, #b4bdd4);
+	--border: light-dark(#8b91aa, #676f8b);
+	--accent: light-dark(#4338a8, #b3abff);
+	--button-text: light-dark(#fff, #191535);
+	--error: light-dark(#a72032, #ffb4bc);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--background); color: var(--text); }
+.card {
+	width: min(calc(100% - 2rem), 32rem);
+	margin: clamp(1rem, 8vh, 5rem) auto;
+	padding: clamp(1rem, 5vw, 2.5rem);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 1rem;
+}
+.brand { display: inline-block; margin-bottom: 1rem; font-weight: 700; }
+h1 { margin: 0 0 .65rem; line-height: 1.2; font-size: clamp(1.7rem, 6vw, 2.2rem); }
+h2 { font-size: 1.15rem; }
+p { margin: .65rem 0 1.25rem; color: var(--muted); }
+a { color: var(--accent); text-underline-offset: .2em; }
+form { margin: 1.5rem 0 .75rem; }
+fieldset { min-width: 0; padding: 0; border: 0; margin: 0; }
+label { display: block; margin-bottom: .35rem; font-weight: 600; }
+input, button, textarea { font: inherit; }
+input, textarea {
+	width: 100%;
+	min-height: 2.75rem;
+	margin: 0 0 1rem;
+	padding: .55rem .7rem;
+	color: inherit;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: .4rem;
+}
+button {
+	min-height: 2.75rem;
+	padding: .55rem 1rem;
+	color: var(--button-text);
+	background: var(--accent);
+	border: 0;
+	border-radius: .4rem;
+	font-weight: 650;
+	cursor: pointer;
+}
+button:disabled { cursor: default; opacity: .65; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.hint { margin-top: -.65rem; font-size: .9rem; }
+[role="status"]:empty, [role="alert"]:empty { margin: 0; }
+[role="alert"] { color: var(--error); }
+.back { border-top: 1px solid var(--border); padding-top: 1rem; margin-bottom: 0; }
+.check { display: flex; gap: .65rem; align-items: baseline; margin-bottom: 1rem; }
+.check input { width: 1.1rem; min-height: 1.1rem; margin: 0; flex: none; }
+.text-button { background: transparent; color: var(--accent); padding-inline: 0; text-decoration: underline; }

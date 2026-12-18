@@ -1,0 +1,14 @@
+{
+	"manifest": {
+		"client/notes-guide/guide.css": [
+			"/assets/notes-guide/guide-NaFfBWwh.css"
+		],
+		"client/notes-guide/article.css": [
+			"/assets/notes-guide/article-BAleiNov.css"
+		]
+	},
+	"files": {
+		"/assets/notes-guide/guide-NaFfBWwh.css": "main{max-width:42rem;margin:2rem auto;padding:0 1rem;font:1rem/1.6 system-ui,sans-serif}h1,p{overflow-wrap:anywhere}\n",
+		"/assets/notes-guide/article-BAleiNov.css": "ol{padding-inline-start:1.5rem}li+li{margin-block-start:.75rem}\n"
+	}
+}

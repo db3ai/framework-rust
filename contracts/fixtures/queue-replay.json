@@ -1,0 +1,22 @@
+{
+	"version": 1,
+	"sourceQueue": "notes-review",
+	"retryQueue": "notes-repair",
+	"job": "jobs.perform",
+	"data": { "noteId": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "Résumé 🧪", "format": null, "tags": [] },
+	"sourceAttempts": 1,
+	"retryAttempts": 3,
+	"firstAttempt": 1,
+	"delaySeconds": 600,
+	"failure": "The Notes preview configuration needs repair.",
+	"notes": {
+		"producerJob": "demo.refresh-workspace-summary",
+		"producerQueue": "notes-scheduled",
+		"summaryRepairQueue": "notes-summary-repair",
+		"summaryDelayedQueue": "notes-summary-delayed",
+		"summaryPool": "summaries",
+		"summaryRepairPool": "summary-repair",
+		"provider": "resend",
+		"refusal": "quota"
+	}
+}

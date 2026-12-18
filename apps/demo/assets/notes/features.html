@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'">
+	<title>Installed apps · db3 Notes</title>
+	<link rel="stylesheet" href="/auth/recovery.css">
+	<link rel="stylesheet" href="/notes/features.css">
+	<script type="module" src="/notes/features.mjs"></script>
+</head>
+<body>
+	<main class="card feature-page">
+		<a class="brand" href="/">db3 Notes</a>
+		<h1>Installed apps</h1>
+		<label id="feature-workspace" hidden>Workspace
+			<select id="feature-workspace-choice"></select>
+		</label>
+		<p id="feature-navigation-status" role="status" hidden></p>
+		<p id="feature-status" role="status"></p>
+		<div class="feature-layout">
+			<nav id="feature-navigation" aria-label="Installed apps" hidden></nav>
+			<section id="feature-panel" aria-label="Selected app"></section>
+		</div>
+	</main>
+</body>
+</html>

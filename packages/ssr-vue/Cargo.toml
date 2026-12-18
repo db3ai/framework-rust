@@ -1,0 +1,11 @@
+[package]
+name="db3-ssr-vue"
+edition.workspace=true
+license.workspace=true
+version.workspace=true
+
+[dependencies]
+db3-app={version="=0.1.0",path="../app",default-features=false}
+rquickjs={version="0.13",features=["parallel"]}
+tokio={version="1",features=["rt-multi-thread","macros","sync"]}
+serde_json="1"

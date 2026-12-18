@@ -1,0 +1,8 @@
+[workspace]
+members = ["packages/app", "packages/http-axum", "packages/pure", "apps/starter", "apps/starter/apps/hello", "packages/ssr-vue", "apps/demo"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"

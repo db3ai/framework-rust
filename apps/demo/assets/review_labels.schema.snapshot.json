@@ -1,0 +1,34 @@
+{
+	"formatVersion": 1,
+	"dialect": "mariadb",
+	"tables": {
+		"review_labels_labels": {
+			"name": "review_labels_labels",
+			"columns": {
+				"id": {
+					"name": "id",
+					"sqlType": "char(26)",
+					"nullable": false,
+					"primary": true,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				},
+				"label": {
+					"name": "label",
+					"sqlType": "varchar(120)",
+					"nullable": false,
+					"primary": false,
+					"unique": false,
+					"autoIncrement": false,
+					"default": null,
+					"comment": null
+				}
+			},
+			"indexes": {},
+			"foreignKeys": {},
+			"comment": null
+		}
+	}
+}
