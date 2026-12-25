@@ -140,6 +140,10 @@ pub trait Tool: Send + Sync {
 	fn native_shell(&self) -> bool {
 		false
 	}
+	/// Enables the per-turn running_command companion for a native coding shell.
+	fn supports_check_ins(&self) -> bool {
+		false
+	}
 	/// Selects Responses before a tool can produce an image on the result channel.
 	fn model_image_output(&self) -> bool {
 		false
@@ -333,6 +337,10 @@ impl Agent {
 		let mut registry = HashMap::new();
 		let mut definitions = vec![];
 		let mut provider_argument_bytes = 0;
+		let mut tools = tools;
+		if tools.iter().any(|tool| tool.native_shell() && tool.supports_check_ins()) {
+			tools.push(Arc::new(super::running_command::RunningCommand));
+		}
 		for tool in tools {
 			let definition = tool.definition();
 			let argument_bytes = tool.provider_argument_bytes().unwrap_or(0);
@@ -828,6 +836,10 @@ impl Agent {
 			match saved {
 				Ok(()) if result.is_ok() => self.summarize_after_turn(&lease, &context).await,
 				Ok(()) => {}
+				Err(error) if error.kind == ErrorKind::Cancelled => {
+					// A late provider reply cannot report success after another writer took over.
+					result = Err(store.check_run(&lease).await.err().unwrap_or(error));
+				}
 				Err(error) => {
 					context.emit(AiEvent::SettlementDeferred {
 						request_id: lease.request_id.clone(),
@@ -1053,22 +1065,32 @@ impl Agent {
 				)
 				.await
 		};
-		tokio::pin!(run);
-		let mut poll = tokio::time::interval(Duration::from_secs(5));
+		// Subscribe before the first ownership check to cover interrupts during admission.
+		let run = super::running_command::scoped(Box::pin(run));
+		let (Some(store), Some(lease)) = (self.ai.store(), lease) else {
+			return run.await;
+		};
+		let mut interrupts = store.interrupts.subscribe();
+		store.check_run(lease).await?;
+		let period = Duration::from_secs(5);
+		let mut poll = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 		poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+		tokio::pin!(run);
 		loop {
 			tokio::select! {
-				biased;
-				result = &mut run => return result,
-				_ = poll.tick(), if lease.is_some() => {
-					if let (Some(store), Some(lease)) = (self.ai.store(), lease) {
-						if let Err(error) = store.check_run(lease).await {
-							context.cancellation.cancel();
-							let _ = tokio::time::timeout(Duration::from_secs(6), &mut run).await;
-							return Err(error);
-						}
+				_ = poll.tick() => {}
+				message = interrupts.recv() => {
+					if matches!(message, Ok(id) if id != lease.request_id) {
+						continue;
 					}
 				}
+				result = &mut run => return result,
+			}
+			// Wakeups are hints. Only the durable writer fence can stop a run.
+			if let Err(error) = store.check_run(lease).await {
+				context.cancellation.cancel();
+				let _ = tokio::time::timeout(Duration::from_secs(6), &mut run).await;
+				return Err(error);
 			}
 		}
 	}
@@ -1663,7 +1685,7 @@ impl Agent {
 					}
 					_ => WorkspaceToolKind::Function,
 				};
-				workspace_changes |= kind != WorkspaceToolKind::Function;
+				workspace_changes |= kind != WorkspaceToolKind::Function || call.name == super::running_command::NAME;
 				let tool = self
 					.tools
 					.get(&call.name)
@@ -1852,7 +1874,9 @@ impl Agent {
 		};
 		let execute = async {
 			let work = tool.execute_with_output(call.arguments.clone(), tool_context);
-			if tool.native_shell() {
+			let command_control = call.name == super::running_command::NAME
+				&& self.tools.get(super::coding_shell::NAME).is_some_and(|shell| shell.supports_check_ins());
+			if tool.native_shell() || command_control {
 				// The shell runner applies a deadline to each command and returns any partial output.
 				return work.await;
 			}

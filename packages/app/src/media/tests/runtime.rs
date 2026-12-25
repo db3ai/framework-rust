@@ -5,6 +5,8 @@ use db3_app::media::Media;
 use db3_app::storage::{MemoryDisk, Storage, StorageDisk};
 use std::sync::Arc;
 use support::{TestResult, with_database};
+#[cfg(feature="document-images")]
+mod document_images;
 mod retirement;
 mod revisions;
 mod transactions;

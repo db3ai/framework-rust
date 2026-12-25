@@ -467,6 +467,7 @@ pub(super) async fn require_installed(manager: &AppManager, database: &Database)
 		"SELECT files FROM db3_ai_steering LIMIT 0",
 		"SELECT through_turn,through_sequence,input FROM db3_ai_model_context LIMIT 0",
 		"SELECT provider_file_id FROM db3_media_provider_files LIMIT 0",
+		"SELECT document_id, receipt FROM db3_media_document_images LIMIT 0",
 	] {
 		match sqlx::query(statement).execute(database.executor()).await {
 			Ok(_) => {}

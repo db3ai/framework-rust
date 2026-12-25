@@ -771,6 +771,8 @@ async fn verify_steering(
 	let conversation = format!("{path}/{id}");
 	let steering = format!("{conversation}/steer");
 	let other = format!("{other_path}/{id}/steer");
+	let interrupt = format!("{conversation}/interrupt");
+	let other_interrupt = format!("{other_path}/{id}/interrupt");
 	let inline = with_image(json!({"message":data.inline}), &image);
 	let late = with_image(json!({"message":data.late}), &late_image);
 	let confirmed = json!({"accepted":true,"requestId":head["requestId"]});
@@ -790,8 +792,14 @@ async fn verify_steering(
 				assert_eq!(response.status, 200, "{}", body(&response));
 				assert_eq!(body(&response), confirmed);
 			}
+			assert_eq!(stop_request(app, routes, &interrupt, stranger).await.status, 404);
+			assert_eq!(stop_request(app, routes, &other_interrupt, owner).await.status, 404);
 			provider.tool_gate.released.notify_one();
 			tokio::time::timeout(Duration::from_secs(4), provider.answer_gate.entered.notified()).await?;
+			// The next model call already consumed the message, so Send now has nothing to do.
+			let read = stop_request(app, routes, &interrupt, owner).await;
+			assert_eq!(read.status, 200);
+			assert_eq!(body(&read)["interrupted"], false);
 			for (key, message) in [("inline", &inline), ("late", &late), ("late", &late)] {
 				let response = enqueue(app, routes, &steering, owner, key, message.clone()).await;
 				assert_eq!(response.status, 200, "{}", body(&response));

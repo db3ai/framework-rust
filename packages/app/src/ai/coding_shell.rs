@@ -30,6 +30,17 @@ pub trait CodingCommandRunner: Send + Sync {
 		timeout: Duration,
 		context: &'a CallContext,
 	) -> AiFuture<'a, CodingCommandResult>;
+
+	/// Streams optional progress. Existing terminal-only runners keep their original behaviour.
+	fn run_with_output<'a>(
+		&'a self,
+		command: &'a str,
+		timeout: Duration,
+		context: &'a CallContext,
+		_output: super::CommandOutput,
+	) -> AiFuture<'a, CodingCommandResult> {
+		self.run(command, timeout, context)
+	}
 }
 
 /// Sets the default and maximum time per command and the per-stream display budget.
@@ -44,8 +55,8 @@ impl Default for CodingShellOptions {
 	/// Supplies the same command limits as the TypeScript coding tool.
 	fn default() -> Self {
 		Self {
-			default_timeout: Duration::from_secs(120),
-			max_timeout: Duration::from_secs(600),
+			default_timeout: Duration::from_secs(600),
+			max_timeout: Duration::from_secs(1800),
 			max_output_length: 20_000,
 		}
 	}
@@ -55,6 +66,7 @@ impl Default for CodingShellOptions {
 pub struct CodingShell {
 	runner: Arc<dyn CodingCommandRunner>,
 	options: CodingShellOptions,
+	check_in: Duration,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,11 +91,22 @@ impl CodingShell {
 				"native shell requires positive command deadlines",
 			));
 		}
-		Ok(Self { runner, options })
+		Ok(Self {
+			runner,
+			options,
+			check_in: Duration::from_secs(30),
+		})
+	}
+
+	/// Selects how long shell waits before returning a still-running command to this turn.
+	pub fn with_check_in(mut self, window: Duration) -> Self {
+		self.check_in = window.max(Duration::from_millis(1));
+		self
 	}
 
 	/// Executes a single action in order, ending the batch at its first timeout.
-	async fn run(&self, action: ShellAction, context: &CallContext) -> Result<Value, AiError> {
+	async fn run(&self, action: ShellAction, watcher: &ToolContext) -> Result<Value, AiError> {
+		let context = &watcher.call;
 		let duration = action
 			.timeout_ms
 			.map(Duration::from_millis)
@@ -96,7 +119,8 @@ impl CodingShell {
 				requested.min(self.options.max_output_length)
 			});
 		let mut outputs = Vec::with_capacity(action.commands.len());
-		for command in action.commands {
+		let count = action.commands.len();
+		for (index, command) in action.commands.into_iter().enumerate() {
 			if context.cancellation.is_cancelled() {
 				return Err(AiError::new(ErrorKind::Cancelled, "agent tool cancelled"));
 			}
@@ -105,7 +129,19 @@ impl CodingShell {
 				outputs.push(json!({"stdout":"","stderr":"","outcome":{"type":"timeout"}}));
 				break;
 			}
-			let result = self.runner.run(&command, timeout, context).await;
+			let mut active = super::running_command::Command::start(
+				self.runner.clone(),
+				command,
+				timeout,
+				watcher.clone(),
+				limit,
+			)?;
+			let Some(result) = active.wait(self.check_in).await else {
+				let stdout = active.unseen(None);
+				let stderr = active.retain(count - index - 1);
+				outputs.push(json!({"stdout":stdout,"stderr":stderr,"outcome":{"type":"timeout"}}));
+				break;
+			};
 			if context.cancellation.is_cancelled() {
 				return Err(AiError::new(ErrorKind::Cancelled, "agent tool cancelled"));
 			}
@@ -113,7 +149,7 @@ impl CodingShell {
 				Ok(result) => result,
 				Err(error) if error.kind == ErrorKind::Cancelled => return Err(error),
 				Err(error) if error.kind == ErrorKind::Timeout => CodingCommandResult {
-					stdout: String::new(),
+					stdout: active.unseen(None),
 					stderr: String::new(),
 					exit_code: None,
 					timed_out: true,
@@ -135,7 +171,11 @@ impl CodingShell {
 				break;
 			}
 		}
-		Ok(json!({"output":outputs,"maxOutputLength":limit}))
+		let mut receipt = json!({"output":outputs});
+		if let Some(requested) = action.max_output_length {
+			receipt["maxOutputLength"] = json!(requested);
+		}
+		Ok(receipt)
 	}
 }
 
@@ -159,6 +199,11 @@ impl Tool for CodingShell {
 		true
 	}
 
+	/// Requests the turn-scoped wait and stop tool.
+	fn supports_check_ins(&self) -> bool {
+		true
+	}
+
 	/// Applies the command action without granting a provider additional workspace privileges.
 	fn execute<'a>(&'a self, arguments: Value, context: ToolContext) -> AiFuture<'a, Value> {
 		Box::pin(async move {
@@ -167,39 +212,45 @@ impl Tool for CodingShell {
 					json!({"output":[failed_output("Invalid workspace command arguments.")]}),
 				);
 			};
-			self.run(action, &context.call).await
+			self.run(action, &context).await
 		})
 	}
 
 	/// Reports an unknown earlier outcome without repeating a command after an interruption.
 	fn recover<'a>(
 		&'a self,
-		_arguments: Value,
+		arguments: Value,
 		_context: ToolContext,
 	) -> AiFuture<'a, Option<Value>> {
-		Box::pin(async {
-			Ok(Some(
-				json!({"output":[failed_output("The earlier command has no saved result. Inspect the workspace before retrying.")]}),
-			))
+		Box::pin(async move {
+			let mut receipt = json!({"output":[failed_output("The earlier command has no saved result. Inspect the workspace before retrying.")]});
+			if let Some(requested) = arguments["maxOutputLength"].as_u64() {
+				receipt["maxOutputLength"] = json!(requested);
+			}
+			Ok(Some(receipt))
 		})
 	}
 }
 
 /// Keeps the first and last characters using the existing coding tool's UTF-16 budget.
-fn bound_shell_text(value: &str, limit: usize) -> String {
+pub(super) fn bound_shell_text(value: &str, limit: usize) -> String {
 	if limit == 0 {
 		return String::new();
 	}
-	let text: Vec<_> = value.encode_utf16().collect();
-	if text.len() <= limit {
+	let units = value.encode_utf16().count();
+	if units <= limit {
 		return value.into();
 	}
-	let tail = limit / 2;
+	// Match the provider's two equal halves. Never let a zero-width tail expand to the
+	// whole string. Retain only the ends so a verbose build needs no full UTF-16 copy.
+	let half = limit / 2;
+	let head: Vec<_> = value.encode_utf16().take(half.max(1)).collect();
+	let tail: Vec<_> = value.encode_utf16().skip(units - half).collect();
 	format!(
 		"{}\n… {} characters omitted …\n{}",
-		String::from_utf16_lossy(&text[..limit - tail]),
-		text.len() - limit,
-		String::from_utf16_lossy(&text[text.len() - tail..])
+		String::from_utf16_lossy(&head),
+		units - limit,
+		String::from_utf16_lossy(&tail)
 	)
 }
 
@@ -236,9 +287,16 @@ pub(super) fn read_shell_call(item: &Value) -> Result<ToolCall, AiError> {
 
 /// Restores the provider's snake-case action field names from the saved command receipt.
 pub(super) fn shell_call_wire(id: &str, action: &Value) -> Value {
-	json!({"type":"shell_call","call_id":id,"status":"completed","action":{
-		"commands":action["commands"],"timeout_ms":action["timeoutMs"],"max_output_length":action["maxOutputLength"],
-	}})
+	let mut wire = json!({"type":"shell_call","call_id":id,"status":"completed","action":{"commands":action["commands"]}});
+	for (saved, key) in [
+		("timeoutMs", "timeout_ms"),
+		("maxOutputLength", "max_output_length"),
+	] {
+		if let Some(value) = action[saved].as_u64() {
+			wire["action"][key] = json!(value);
+		}
+	}
+	wire
 }
 
 /// Restores command outcomes and the output budget as native Responses input.

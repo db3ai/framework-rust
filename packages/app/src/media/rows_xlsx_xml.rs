@@ -14,14 +14,14 @@ pub(super) enum Cell {
 	Shared(usize),
 }
 
-pub(super) struct Xml<'a, R: Read> {
+pub(in crate::media) struct Xml<'a, R: Read> {
 	parser: Reader<Window<'a, R>>,
 	scratch: Vec<u8>,
 }
 
 impl<'a, R: Read> Xml<'a, R> {
 	/// Limits both a whole part and each decoded XML token.
-	pub(super) fn new(source: R, limit: u64, cancel: &'a AtomicBool) -> Self {
+	pub(in crate::media) fn new(source: R, limit: u64, cancel: &'a AtomicBool) -> Self {
 		let mut parser = Reader::from_reader(Window {
 			source: BufReader::new(source),
 			remaining: limit,
@@ -36,12 +36,12 @@ impl<'a, R: Read> Xml<'a, R> {
 	}
 
 	/// Returns the decoder used for attribute values in this part.
-	pub(super) fn decoder(&self) -> Decoder {
+	pub(in crate::media) fn decoder(&self) -> Decoder {
 		self.parser.decoder()
 	}
 
 	/// Advances by one XML token without retaining previous token buffers.
-	pub(super) fn next(&mut self) -> Result<Event<'_>, RowsError> {
+	pub(in crate::media) fn next(&mut self) -> Result<Event<'_>, RowsError> {
 		self.parser.get_mut().token = MAX_ROW_BYTES;
 		self.scratch.clear();
 		self.parser
@@ -155,7 +155,7 @@ impl<'a, R: Read> Xml<'a, R> {
 	}
 
 	/// Decodes only XML's built-in and character references in a selected text value.
-	fn text(&mut self, end: &[u8]) -> Result<String, RowsError> {
+	pub(in crate::media) fn text(&mut self, end: &[u8]) -> Result<String, RowsError> {
 		let mut text = String::new();
 		loop {
 			match self.next()? {
@@ -190,7 +190,7 @@ impl<'a, R: Read> Xml<'a, R> {
 }
 
 /// Resolves a qualified attribute by local name and decodes references while preserving literal whitespace.
-pub(super) fn attribute(
+pub(in crate::media) fn attribute(
 	tag: &BytesStart<'_>,
 	key: &[u8],
 	decoder: Decoder,

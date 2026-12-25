@@ -9,6 +9,10 @@ mod image_variants;
 mod placed_image;
 mod provider_files;
 mod rows;
+mod document_images;
+pub use document_images::{DocumentImage, DocumentImages, WORD_DOCUMENT};
+#[cfg(feature = "document-images")]
+mod word_images;
 mod transaction;
 mod tree;
 mod version_tree;
@@ -201,6 +205,7 @@ impl Media {
 			"CREATE TABLE IF NOT EXISTS db3_media_files(id CHAR(26) PRIMARY KEY,library_id CHAR(26) NOT NULL,disk VARCHAR(64) NOT NULL,path VARCHAR(768) NOT NULL,name VARCHAR(255) NOT NULL,mime_type VARCHAR(191) NOT NULL,size BIGINT UNSIGNED NOT NULL,public BOOLEAN NOT NULL DEFAULT FALSE,meta LONGTEXT NOT NULL,status VARCHAR(16) NOT NULL DEFAULT 'ready',INDEX(library_id),FOREIGN KEY(library_id) REFERENCES db3_media_libraries(id)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4",
 			"ALTER TABLE db3_media_files ADD COLUMN IF NOT EXISTS visibility VARCHAR(7) NOT NULL DEFAULT 'private'",
 			"CREATE TABLE IF NOT EXISTS db3_media_provider_files(file_id CHAR(26) NOT NULL,account CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,provider_file_id VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,PRIMARY KEY(file_id,account),FOREIGN KEY(file_id) REFERENCES db3_media_files(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4",
+			document_images::SCHEMA,
 			tree::SCHEMA,
 			versions::ITEMS_SCHEMA,
 			versions::VERSIONS_SCHEMA,

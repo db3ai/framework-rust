@@ -13,6 +13,35 @@ remaining work below is part of the port. [Section interfaces](docs/INTERFACES.m
 provide the compact API overview; [service verification](docs/SERVICE-VERIFICATION.md)
 records the latest tests and browser evidence.
 
+## 0.2.0 candidate · 25 December 2026
+
+The candidate includes the command, worker and Word image changes below.
+Four command tests and two document image tests passed locally. Validate
+the published Git dependency separately from these source tests. The Redis
+results below cover the previous release only.
+
+## Rust agent and worker checkpoint · 21 December 2026
+
+Local development on the 0.1.0 base. No release tag has changed. The
+[verification notes](docs/AGENT-WORKER-PARITY.md) identify the exact Redis
+driver combinations tested, including the 22 December follow-up.
+
+- [x] Echo an optional shell output request while enforcing local stream limits.
+- [x] Let a coding turn wait for or stop long commands. Release outstanding
+  tasks and Unix process groups on exit. Exercise the Notes build and CLI.
+- [x] Carry authorized, ordered Word pictures into the Responses request and
+  retire their private media with the document.
+- [x] Interrupt unread guidance exactly once, including a failed enqueue,
+  two competing callers, stale direct replies and a two-slot worker.
+- [x] Verify the updated TypeScript source and local tarballs with Go and Rust
+  v0.1.0 on one Redis queue. All nine producer and worker combinations passed.
+- [x] Repeat with published TypeScript App 0.1.2, Go v0.1.0 and Rust v0.1.0.
+  All nine combinations passed. Keep App 0.1.1 on its own prefix.
+- [ ] Verify interruption during metered calls across separate hosts, including
+  lost acknowledgements, and agree the cross-edition picture budget.
+- [ ] Qualify the remaining computer-use adapter and application-specific
+  worker migrations before claiming full parity.
+
 ## Architecture and repeatable apps
 
 - `db3-app` owns the host, services, request context and behavior.

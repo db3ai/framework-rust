@@ -692,3 +692,5 @@ fn provider_selection_uses_pins_without_mutating_defaults() {
 mod agent_skills;
 #[cfg(unix)]
 mod workspace_skills;
+
+mod commands;

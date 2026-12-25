@@ -584,7 +584,10 @@ async fn vectors_decode_binary_and_own_native_index_and_selection_policy() {
 	assert!(!schema.columns[0].nullable);
 	let mut required = field.bind(required_context.clone(), BindMode::Create);
 	required.set(Value::Vector(vec![])).unwrap();
-	assert_eq!(codes(required.as_mut()).await, ["required", "dimensions"]);
+	// TypeScript VectorField.collectErrors returns presence errors immediately for an empty value.
+	assert_eq!(codes(required.as_mut()).await, ["required"]);
+	required.set(Value::Vector(vec![1.0])).unwrap();
+	assert_eq!(codes(required.as_mut()).await, ["dimensions"]);
 	assert!(field
 		.clone()
 		.index(false)

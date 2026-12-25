@@ -10,7 +10,7 @@ fresh MariaDB development database. The starter runs a small HTTP service,
 a worker and a scheduler in one process.
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/db3ai/framework-rust.git
+git clone --depth 1 --branch v0.2.0 https://github.com/db3ai/framework-rust.git
 cd framework-rust
 cargo run --locked -p db3-starter-rust -- commands
 ```
@@ -37,7 +37,7 @@ The preview uses a Git tag. Commit your application's `Cargo.lock` to pin
 the resolved revision.
 
 ```toml
-db3-app = { git = "https://github.com/db3ai/framework-rust.git", tag = "v0.1.0", default-features = false }
+db3-app = { git = "https://github.com/db3ai/framework-rust.git", tag = "v0.2.0", default-features = false }
 ```
 
 Use the same Git URL and tag for the optional `db3-http-axum` and
@@ -45,7 +45,7 @@ Use the same Git URL and tag for the optional `db3-http-axum` and
 
 ### Create a project from a local release
 
-Unpack the [Rust v0.1.0 source archive](https://github.com/db3ai/framework-rust/archive/refs/tags/v0.1.0.tar.gz)
+Unpack the [Rust v0.2.0 source archive](https://github.com/db3ai/framework-rust/archive/refs/tags/v0.2.0.tar.gz)
 and follow the starter steps above from the extracted directory. For a fuller
 example, the [Vue demo](../apps/demo/README.md) covers sign-in, private notes,
 media, durable jobs, live updates and AI. Use a separate empty MariaDB database
@@ -2322,6 +2322,12 @@ Set `DB3_NOTES_CODING_ROOT` and run
 Set `DB3_NOTES_SHELL_RUNNER` to an absolute executable path to enable commands.
 In an app, register `CodingFileEditor::new` with the disk and
 `CodingShell::new` with the workspace runner. Add `CodingPlan` for plans.
+
+The agent registers `running_command` alongside its shell. At the first
+30-second check-in the model can wait for new output or stop the command.
+A turn owns its commands and cleans up any still running when it ends.
+The operator's runner must restrict commands and filesystem access.
+[Command limits and runner setup](../packages/app/src/ai/README.md#run-commands-with-a-coding-agent) ·
 [Shared coding tool contract](../contracts/README.md#edit-workspace-files-with-an-agent)
 
 #### Inspect workspace images
@@ -2394,6 +2400,13 @@ Call `QueuedAgents::steer` with the registered agent, message, trusted
 `QueuedAgents` in each host that runs the agent. Rust checkpoints guidance
 before model calls. The transaction that settles the turn uses the app's
 installed queue to accept each unread message as a follow-up.
+
+For **Send now**, post to `/api/notes/{noteId}/conversation/{conversationId}/interrupt`
+with the same session and origin after steering. `AiStore::interrupt`
+returns `interrupted: false` if all guidance has already been read.
+A successful handoff preserves queued work and ends the active request with
+`agent_interrupted`.
+[Worker callbacks and handoff](../packages/app/src/ai/README.md#interrupt-a-turn-for-a-waiting-message) ·
 [Shared steering contract](../contracts/README.md#steer-a-conversation)
 
 The replacement resumes the turn under a new lease. If the provider result
@@ -2419,6 +2432,12 @@ Notes installs a scoped `UserFileResolver` and looks up a receipt through
 `Media::provider_file_id` before streaming private bytes to its Responses
 provider. Apply `--migrate` before starting the new binaries. The API and
 worker profile also accepts document turns.
+
+The default Notes build also enables `document-images`. For Word documents
+it sends private body pictures in first-use order with their alternative text
+and nearby words. Run the additive media installation on upgrade before the
+web or worker process handles these files.
+[Word picture limits](../packages/app/src/ai/README.md#include-pictures-from-word-files) ·
 [Shared document request](../contracts/README.md#attach-a-document-to-an-ai-turn)
 
 #### Read spreadsheet rows in an AI turn

@@ -15,3 +15,11 @@ coalesce equal requests, and bound active processing2/time20s/pixels40M. Uploade
 image reconstruction fully decodes before trusted storage. SVG/GIF variant pass-
 through preserves responsive/vector and animation semantics. Real processor is
 behind a trait. Tests belong to media/tests, with real storage and disposableDB.
+
+## Word document pictures
+
+Reviewed TypeScript MediaManager.documentImages, wordImages.ts and DocumentImages.test.ts.
+Keep the first body use of each path with its alternative text and adjoining quotes.
+Pictures live on the owner's disk and library as private media. One durable receipt
+owns child identities across concurrent first reads and deletion retries. Source bytes,
+XML tokens, picture size and count are bounded. External targets are never fetched.

@@ -1175,7 +1175,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "db3-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "db3-demo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1236,6 +1236,7 @@ dependencies = [
  "db3-http-axum",
  "db3-ssr-vue",
  "futures-util",
+ "nix",
  "rand 0.8.8",
  "serde",
  "serde_json",
@@ -1248,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "db3-example-hello"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "db3-app",
  "serde_json",
@@ -1257,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "db3-http-axum"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "db3-app",
@@ -1273,11 +1274,11 @@ dependencies = [
 
 [[package]]
 name = "db3-pure"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "db3-ssr-vue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "db3-app",
  "rquickjs",
@@ -1287,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "db3-starter-rust"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "db3-app",
  "db3-example-hello",

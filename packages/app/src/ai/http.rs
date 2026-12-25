@@ -54,12 +54,37 @@ fn responses_tool_output(id: &str, text: String, image: Option<&ModelImage>) -> 
 	json!({"type":"function_call_output","call_id":id,"output":output})
 }
 
+/// Places each picture label immediately before the image it describes.
+fn append_pictures(parts: &mut Vec<Value>, name: &str, pictures: &super::DocumentPictures) {
+	for (index, picture) in pictures.images.iter().enumerate() {
+		let mut label = format!("Picture {} of {} in {name} (id {})", index + 1, pictures.images.len(), picture.file_id);
+		if !picture.alt.is_empty() {
+			label.push_str(&format!(", described as \"{}\"", picture.alt));
+		}
+		let mut place = Vec::new();
+		if !picture.before.is_empty() {
+			place.push(format!("after \"…{}\"", picture.before));
+		}
+		if !picture.after.is_empty() {
+			place.push(format!("before \"{}…\"", picture.after));
+		}
+		if !place.is_empty() {
+			label.push_str(&format!(", {}", place.join(" and ")));
+		}
+		parts.push(json!({"type":"input_text","text":format!("{label}:")}));
+		parts.push(responses_image_part(&picture.image));
+	}
+	if !pictures.skipped.is_empty() {
+		parts.push(json!({"type":"input_text","text":format!("{name} also has pictures not shown to you: {}.", pictures.skipped.join(", "))}));
+	}
+}
+
 /// Sends one user message with text and the files authorized for this provider account.
 fn user_file_content(
 	content: &str,
 	images: &[ModelImage],
 	documents: &[super::ModelDocument],
-	receipts: &BTreeMap<String, Option<String>>,
+	receipts: &BTreeMap<String, Option<documents::Receipt>>,
 	style: ApiStyle,
 	read_rows: bool,
 ) -> Value {
@@ -75,13 +100,14 @@ fn user_file_content(
 				let before = document.preceding_images.unwrap_or(images.len()).clamp(image_index, images.len());
 				parts.extend(images[image_index..before].iter().map(responses_image_part));
 				image_index = before;
-				if let Some(Some(id)) = receipts.get(&document.file_id) {
+				if let Some(Some(receipt)) = receipts.get(&document.file_id) {
 					let mut label = format!("Attached file {} (id {}).",document.name,document.file_id);
 					if read_rows && crate::media::is_spreadsheet(&document.media_type) {
 						label.push_str(" Call read_attached_rows with this id to read any of its rows.");
 					}
 					parts.push(json!({"type":"input_text","text":label}));
-					parts.push(json!({"type":"input_file","file_id":id}));
+					parts.push(json!({"type":"input_file","file_id":receipt.id}));
+					append_pictures(&mut parts, &document.name, &receipt.pictures);
 				} else {
 					parts.push(json!({"type":"input_text","text":format!("(An attached file, {}, can no longer be shown.)",document.name)}));
 				}
@@ -256,7 +282,7 @@ impl HttpProvider {
 		style: ApiStyle,
 		default_model: &str,
 		request: &ProviderRequest,
-		receipts: &BTreeMap<String, Option<String>>,
+		receipts: &BTreeMap<String, Option<documents::Receipt>>,
 		context: &CallContext,
 		stream: bool,
 	) -> Result<Value, AiError> {

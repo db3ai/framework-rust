@@ -39,6 +39,16 @@ claim check.
 
 ## Run a Redis-backed queue
 
+Rust v0.1.0 and Go v0.1.0 can share ordinary jobs with the updated TypeScript
+source. Published TypeScript App 0.1.1 cannot consume native jobs. Deploy
+compatible workers on a new prefix and drain the previous pool separately.
+Use the same Redis database and explicit prefix in each edition. Register
+the same job names and JSON schemas on all workers for that queue. Send
+language-specific jobs to dedicated queues. Use an idempotency key for side
+effects because work may be reclaimed when a lease expires.
+
+See [the tested revisions and migration checks](../../../../docs/AGENT-WORKER-PARITY.md#can-the-workers-share-redis).
+
 Use `create_queue_worker_command` with the application's named pools and worker
 callback to register `queue:work` and its alias. The callback receives validated
 admission and the console's cancellation signal. For Redis, `RedisWorker::run_once`

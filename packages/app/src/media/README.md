@@ -61,3 +61,26 @@ temporary file and releases it when the reader finishes.
 
 Tests in `media/tests/` use actual image codecs, real storage drivers, disposable
 MariaDB uniqueness/ownership, cancellation repair and cache regeneration.
+
+## Word document pictures
+
+Run `Media::install` through the application's reviewed migration step before
+upgrading readers or deleting Word documents. The additive
+`db3_media_document_images` table links parent files to their private
+pictures. Keep this table on all hosts, including builds without extraction.
+
+Enable `document-images` to reuse the spreadsheet ZIP and XML readers.
+Call `media.document_images(&library, &file.id).await?` only after checking
+the caller's access. The first read stages pictures privately on the parent's
+disk, then publishes one receipt in a short transaction. Concurrent readers
+share the winning IDs. Retirement hides the children with the parent and
+deletes their variants and bytes after commit. Failed cleanup can resume
+through the existing retirement path. The normal pending-upload repair
+procedure covers extraction interrupted before publication.
+
+Only the first body reference to an internal PNG, JPEG, GIF or WebP is used.
+Headers, external links and missing entries are ignored. Unsupported types,
+entries above 20 MiB and entries beyond the first 20 appear in `skipped`.
+Limits include 64 MiB for the archive, 4,096 entries, 1 MiB for relationships,
+32 MiB for the body and 256 distinct picture references. Render untrusted
+pictures through the configured image processor before displaying them.

@@ -14,8 +14,34 @@ pub trait DocumentUploader: Send + Sync {
 	fn upload<'a>(&'a self, document: &'a ModelDocument, data: Reader) -> AiFuture<'a, String>;
 }
 
+/// One rendered private picture and its first placement in a Word document.
+pub struct DocumentPicture {
+	pub file_id: String,
+	pub image: super::ModelImage,
+	pub alt: String,
+	pub before: String,
+	pub after: String,
+}
+
+/// A bounded projection for this provider request. No image bytes enter saved history.
+#[derive(Default)]
+pub struct DocumentPictures {
+	pub images: Vec<DocumentPicture>,
+	pub skipped: Vec<String>,
+}
+
 /// A managed source that checks access and stores the upload receipt under the supplied account.
 pub trait DocumentSource: Send + Sync {
+	/// Reauthorizes the parent and renders its pictures within the remaining request budget.
+	fn pictures<'a>(
+		&'a self,
+		_document: &'a ModelDocument,
+		_count: usize,
+		_bytes: usize,
+	) -> AiFuture<'a, DocumentPictures> {
+		Box::pin(async { Ok(DocumentPictures::default()) })
+	}
+
 	/// Returns a ready receipt or opens the scoped immutable bytes for an authorized upload.
 	fn provider_file<'a>(
 		&'a self,

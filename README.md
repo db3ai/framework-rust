@@ -1,6 +1,6 @@
 # db3 application framework for Rust
 
-[Install the 0.1 Developer Preview](docs/EDITION.md#getting-started)
+[Install version 0.2.0](docs/EDITION.md#getting-started)
 
 An independent Rust implementation of db3's application framework. TypeScript is
 a read-only behavior reference. Services live under `packages/app/src/{service}`,

@@ -172,6 +172,55 @@ struct ScopedDocument {
 }
 
 impl DocumentSource for ScopedDocument {
+	/// Rechecks Notes ownership and renders only the original library's private pictures.
+	#[cfg(feature = "document-images")]
+	fn pictures<'a>(
+		&'a self,
+		document: &'a ModelDocument,
+		count: usize,
+		mut bytes: usize,
+	) -> AiFuture<'a, db3_app::ai::DocumentPictures> {
+		Box::pin(async move {
+			let library = self
+				.files
+				.owned_library(&self.note, &self.owner, &document.file_id)
+				.await?;
+			let media = &self.files.media;
+			let saved = media
+				.document_images(&library, &document.file_id)
+				.await
+				.map_err(|_| attachment_unavailable())?;
+			let mut pictures = db3_app::ai::DocumentPictures {
+				images: vec![],
+				skipped: saved.skipped,
+			};
+			for picture in saved.images {
+				if pictures.images.len() < count && bytes > 0 {
+					if let Ok((data, mime)) = media
+						.render_image(&library, &picture.file.id, Some(1600))
+						.await
+					{
+						if let Ok(image) = ModelImage::new(mime, data, ImageDetail::Auto) {
+							if image.byte_length <= bytes {
+								bytes -= image.byte_length;
+								pictures.images.push(db3_app::ai::DocumentPicture {
+									file_id: picture.file.id,
+									image,
+									alt: picture.alt,
+									before: picture.before,
+									after: picture.after,
+								});
+								continue;
+							}
+						}
+					}
+				}
+				pictures.skipped.push(picture.file.name);
+			}
+			Ok(pictures)
+		})
+	}
+
 	/// Reuses a receipt only after reauthorizing the note, or uploads from a bounded private reader.
 	fn provider_file<'a>(
 		&'a self,

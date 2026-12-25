@@ -4599,6 +4599,13 @@ next model call in acceptance order, after the current tool outputs. If
 the turn finishes before the next model call, the worker receives the
 unread messages and their files as ordinary queued follow-ups.
 
+The Rust development branch also supports `POST /api/notes/{noteId}/conversation/{conversationId}/interrupt`
+for accepted guidance that is still unread. Only the owner and matching
+note can interrupt. Exactly one racing caller receives `interrupted: true`.
+The queued attempt reports `agent_interrupted` and transfers the message to
+the next job. The ordinary stop route cancels pending work.
+[Local Rust proof](../packages/app/src/ai/tests/queued.rs)
+
 #### Attach an image to an AI turn
 
 Upload a raster image to the same note with its image content type. Use the

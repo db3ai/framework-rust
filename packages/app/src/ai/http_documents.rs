@@ -11,6 +11,37 @@ use std::io::Cursor;
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
+/// One private upload receipt and its transient picture projection, scoped to one provider.
+pub(super) struct Receipt {
+	pub id: String,
+	pub pictures: crate::ai::DocumentPictures,
+}
+
+/// Preserve the existing model-wide image limits, including tool and standalone images.
+fn remaining_budget(request: &ProviderRequest) -> (usize, usize) {
+	let mut count = 16usize;
+	let mut bytes = 40_000_000usize;
+	let mut debit = |image: &crate::ai::ModelImage| {
+		count = count.saturating_sub(1);
+		bytes = bytes.saturating_sub(image.byte_length);
+	};
+	for item in &request.input {
+		match item {
+			InputItem::Image { image, .. } => debit(image),
+			InputItem::UserFiles { images, .. } => images.iter().for_each(&mut debit),
+			InputItem::UserContent { parts } => {
+				for part in parts {
+					if let crate::ai::UserInputPart::Image(image) = part {
+						debit(image);
+					}
+				}
+			}
+			_ => {}
+		}
+	}
+	(count, bytes)
+}
+
 impl HttpProvider {
 	/// Uses the same credential and base-URL namespace as the TypeScript file service.
 	fn file_account(&self) -> String {
@@ -23,7 +54,7 @@ impl HttpProvider {
 		&self,
 		request: &ProviderRequest,
 		context: &CallContext,
-	) -> Result<BTreeMap<String, Option<String>>, AiError> {
+	) -> Result<BTreeMap<String, Option<Receipt>>, AiError> {
 		let mut receipts = BTreeMap::new();
 		if !request.has_documents() {
 			return Ok(receipts);
@@ -35,6 +66,7 @@ impl HttpProvider {
 			));
 		}
 		let account = self.file_account();
+		let (mut count, mut bytes) = remaining_budget(request);
 		for item in &request.input {
 			let InputItem::UserFiles { documents, .. } = item else {
 				continue;
@@ -52,7 +84,44 @@ impl HttpProvider {
 						result.ok().filter(|id| valid_provider_file_id(id))
 					}
 				};
-				receipts.insert(document.file_id.clone(), receipt);
+				let Some(id) = receipt else {
+					receipts.insert(document.file_id.clone(), None);
+					continue;
+				};
+				let mut pictures = crate::ai::DocumentPictures::default();
+				if document.media_type == crate::media::WORD_DOCUMENT {
+					// Repeated history references reuse the upload and each occurrence consumes budget.
+					let copies = request
+						.input
+						.iter()
+						.map(|input| match input {
+							InputItem::UserFiles { documents, .. } => documents
+								.iter()
+								.filter(|d| d.file_id == document.file_id)
+								.count(),
+							_ => 0,
+						})
+						.sum::<usize>()
+						.max(1);
+					pictures = tokio::select! {
+						biased;
+						_ = context.cancellation.cancelled() => return Err(AiError::new(ErrorKind::Cancelled,"document picture preparation cancelled")),
+						result = document.source.pictures(document,count/copies,bytes/copies) => result.unwrap_or_default()
+					};
+					pictures.images.retain(|picture| {
+						if picture.image.validate().is_err()
+							|| picture.file_id.parse::<ulid::Ulid>().is_err()
+							|| count < copies || picture.image.byte_length > bytes / copies
+						{
+							pictures.skipped.push("picture outside model limits".into());
+							return false;
+						}
+						count -= copies;
+						bytes -= picture.image.byte_length * copies;
+						true
+					});
+				}
+				receipts.insert(document.file_id.clone(), Some(Receipt { id, pictures }));
 			}
 		}
 		Ok(receipts)
@@ -95,7 +164,9 @@ impl DocumentUploader for HttpProvider {
 					32 * 1024,
 				)))
 				.send();
-			let response = self.wait_for_provider(sending, "AI file upload transport failed").await?;
+			let response = self
+				.wait_for_provider(sending, "AI file upload transport failed")
+				.await?;
 			if !response.status().is_success() {
 				return Err(AiError::new(
 					ErrorKind::Request,

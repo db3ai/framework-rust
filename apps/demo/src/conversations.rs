@@ -146,6 +146,10 @@ pub(super) fn mount(
 		),
 		(
 			Method::Post,
+			"/api/notes/:id/conversation/:conversationId/interrupt",
+		),
+		(
+			Method::Post,
 			"/api/notes/:id/conversation/:conversationId/steer",
 		),
 	] {
@@ -214,7 +218,7 @@ async fn handle(
 			return steer(&services, &queued, request, conversation, context).await;
 		}
 		if request.method == Method::Post {
-			return stop(&services, conversation, &context).await;
+			return control_turn(&services, conversation, &context, request.path.ends_with("/interrupt")).await;
 		}
 		if request.path.ends_with("/snapshot") || request.path.ends_with("/history") {
 			return snapshot(&services, conversation, &context, request).await;
@@ -315,8 +319,8 @@ async fn steer(
 	}
 }
 
-/// Stops the exact owned Notes conversation through the existing durable store.
-async fn stop(services: &DemoServices, id: &str, context: &CallContext) -> Response {
+/// Checks the note, actor and agent before interrupting or stopping an owned conversation.
+async fn control_turn(services: &DemoServices, id: &str, context: &CallContext, interrupt: bool) -> Response {
 	let Some(store) = services.ai.store() else {
 		return error(503, "AI history is unavailable.");
 	};
@@ -324,6 +328,12 @@ async fn stop(services: &DemoServices, id: &str, context: &CallContext) -> Respo
 		Ok(conversation) if conversation.agent == NOTE_ASSISTANT => {}
 		Ok(_) => return error(404, "Conversation not found."),
 		Err(failure) => return ai_error(failure),
+	}
+	if interrupt {
+		return match store.interrupt(id, context).await {
+			Ok(receipt) => response(200, json!(receipt)),
+			Err(failure) => ai_error(failure),
+		};
 	}
 	match store.stop(id, context).await {
 		Ok(()) => {

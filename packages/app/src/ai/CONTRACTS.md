@@ -91,3 +91,22 @@ settlement both use the saved request tree and its original billing receipt.
 `AiOptions::allowance` checks trusted actor, scope and usage before provider
 dispatch. One agent execution keeps its approval for later tool turns on the
 same route. Provider switches and replacement deliveries evaluate policy again.
+
+## Agent commands and worker interruption
+
+Reviewed TypeScript `5e2318d` in `ai/coding/codingCommands.ts`, `Agent.ts`,
+`AgentConversations.ts` and `AgentStreaming.test.ts`. The shell result echoes
+the requested maximum exactly when present, while local policy bounds both
+streams. A check-in hands a running command back to the same turn, skips the
+rest of the batch and allows incremental wait or stop. Closing the turn
+cancels outstanding work. Recovery never repeats a shell side effect.
+
+An authorized interrupt requires unread steering for the active writer.
+It preserves saved work and promotes unread input for the next turn.
+It is distinct from stopping all work in the conversation. A stale worker
+must not commit over its replacement or retry the interrupted provider call.
+
+Reviewed TypeScript agentFiles.documentImageParts. A successfully resolved Word
+file can be followed by labelled private pictures and a skipped list. Hydration
+must respect request image budgets, provider account isolation and the original
+file's authorization. The saved conversation keeps only the parent ID.

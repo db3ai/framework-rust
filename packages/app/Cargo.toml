@@ -7,7 +7,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-db3-pure = { version = "=0.1.0", path = "../pure" }
+db3-pure = { version = "=0.2.0", path = "../pure" }
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util", "io-std"] }
 futures-util = "0.3"
 url = "2"
@@ -184,12 +184,13 @@ name = "app_rollback"
 path = "src/apps/installation/tests/rollback.rs"
 
 [features]
-default = ["image-avif", "redis-cache", "s3-storage", "spreadsheet-xlsx"]
+default = ["image-avif", "redis-cache", "s3-storage", "spreadsheet-xlsx", "document-images"]
 image-processing = ["dep:image", "dep:image-webp", "dep:webp-rust"]
 image-avif = ["image-processing", "dep:soundkit-avif", "dep:soundkit-heif", "dep:rusty_av1d"]
 redis-cache = ["dep:redis"]
 redis-queue = ["dep:redis"]
 s3-storage = ["dep:rust-s3", "dep:quick-xml"]
+document-images = ["spreadsheet-xlsx"]
 spreadsheet-xlsx = ["dep:zip", "dep:quick-xml"]
 web-push = ["dep:p256"]
 passkeys = ["dep:serde_cbor_2", "dep:webauthn-rs"]

@@ -29,6 +29,7 @@ pub(super) fn description() -> AgentDescription {
 	tools.push("view_image".into());
 	if super::workspace_command::runner().is_some() {
 		tools.push("shell".into());
+		tools.push("running_command".into());
 	}
 	AgentDescription {
 		name: NAME.into(),

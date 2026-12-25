@@ -1138,3 +1138,260 @@ async fn stopping_conversation_cancels_pending_followups() -> TestResult {
 	})
 	.await
 }
+
+/// A real attempt observer records whether unread steering was handed off before termination.
+#[derive(Default, Clone)]
+struct HandoffObserver(Arc<Mutex<Vec<String>>>);
+
+impl QueuedRunHooks for HandoffObserver {
+	/// Installs an observer local to the worker that admitted this attempt.
+	fn open<'a>(
+		&'a self,
+		_: &'a QueuedRun,
+		_: &'a mut Arc<Agent>,
+		_: &'a CallContext,
+	) -> AiFuture<'a, Option<Arc<dyn QueuedAttemptScope>>> {
+		Box::pin(async move { Ok(Some(Arc::new(self.clone()) as Arc<dyn QueuedAttemptScope>)) })
+	}
+}
+
+impl QueuedAttemptScope for HandoffObserver {
+	/// Records committed follow-ups separately from inline guidance.
+	fn followups<'a>(&'a self, messages: &'a [TakenSteering]) -> AiFuture<'a, ()> {
+		Box::pin(async move {
+			for message in messages {
+				self.0.lock().unwrap().push(message.idempotency_key.clone());
+			}
+			Ok(())
+		})
+	}
+
+	/// A stopped writer reports the durable reason after handing off unread input.
+	fn observe<'a>(&'a self, event: QueuedAgentEvent<'a>) -> AiFuture<'a, ()> {
+		Box::pin(async move {
+			if let QueuedAgentEvent::Failed(error) = event {
+				self.0
+					.lock()
+					.unwrap()
+					.push(error.code.clone().unwrap_or_default());
+			}
+			Ok(())
+		})
+	}
+}
+
+/// An unread message replaces only its active writer. Duplicate and unauthorized calls have no effect.
+#[tokio::test]
+async fn interrupt_hands_unread_input_to_the_worker_once() -> TestResult {
+	with_database("ai_interrupt", |database| async move {
+		let model = Arc::new(Model::new(true, false, false));
+		let observer=Arc::new(HandoffObserver::default());
+		let harness = Harness::new(database.clone(), model.clone(), None, Some(observer.clone())).await?;
+		let first = harness.service.submit("help", "Original", actor(), None).await?;
+		let context = CallContext { conversation_id: Some(first.conversation_id.clone()), ..actor() };
+		let id = &first.conversation_id;
+		assert!(!harness.store.interrupt(id, &context).await?.interrupted);
+		let mut running = Box::pin(harness.worker.run_once());
+		tokio::select! {
+			_ = model.entered.notified() => {}
+			result = &mut running => panic!("unexpected early finish {result:?}"),
+			_ = tokio::time::sleep(Duration::from_secs(5)) => panic!("provider never started"),
+		}
+		assert!(!harness.store.interrupt(id, &context).await?.interrupted);
+		harness.service.steer("help", "New direction", context.clone(), "change").await?;
+		let other = CallContext { user: Some("bob".into()), ..context.clone() };
+		assert_eq!(harness.store.interrupt(id, &other).await.unwrap_err().kind, ErrorKind::Ownership);
+		let wrong_scope = CallContext { scope: Some("other".into()), ..context.clone() };
+		assert_eq!(harness.store.interrupt(id, &wrong_scope).await.unwrap_err().kind, ErrorKind::Ownership);
+		// Simulate a failed dispatch acknowledgement after the successor has been written.
+		sqlx::query("CREATE TRIGGER reject_handoff BEFORE UPDATE ON db3_ai_steering FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='handoff rejected'").execute(database.pool()).await?;
+		assert!(harness.store.interrupt(id,&context).await.is_err());
+		sqlx::query("DROP TRIGGER reject_handoff").execute(database.pool()).await?;
+		assert_eq!(harness.store.queued(&first.request_id,&context).await?.status,"running");
+		let remaining:i64=sqlx::query_scalar("SELECT COUNT(*) FROM db3_ai_queued_runs").fetch_one(database.pool()).await?;
+		assert_eq!(remaining,1);
+		let (a,b) = tokio::join!(harness.store.interrupt(id,&context),harness.store.interrupt(id,&context));
+		assert_ne!(a?.interrupted,b?.interrupted);
+		assert_eq!(tokio::time::timeout(Duration::from_secs(3),running).await??.unwrap().status, ProcessStatus::Succeeded);
+		assert_eq!(*observer.0.lock().unwrap(),["change",AGENT_INTERRUPTED_CODE]);
+		let closed = harness.store.queued(&first.request_id,&context).await?;
+		assert_eq!(closed.status,"cancelled");
+		assert_eq!(closed.error.unwrap().code.as_deref(),Some(AGENT_INTERRUPTED_CODE));
+		let followup:String = sqlx::query_scalar("SELECT followup_id FROM db3_ai_steering WHERE run_id=?")
+			.bind(&first.request_id).fetch_one(database.pool()).await?;
+		assert_eq!(harness.process().await,ProcessStatus::Succeeded);
+		assert_eq!(harness.store.queued(&followup,&context).await?.status,"completed");
+		assert_eq!(model.calls.load(Ordering::SeqCst),2);
+		assert!(!harness.store.interrupt(id,&context).await?.interrupted);
+		let history=harness.store.messages(id,&context,None,100).await?;
+		assert_eq!(history.iter().filter(|m|matches!(&m.item,InputItem::Message{role,content} if role=="user" && content=="New direction")).count(),1);
+		harness.close().await;
+		Ok(())
+	}).await
+}
+
+/// A second agent can finish on the same worker while its sibling waits on a model.
+/// No wake-up or interruption of one conversation may terminate the whole pool.
+#[tokio::test]
+async fn two_slots_isolate_interruption_and_drain_the_successor() -> TestResult {
+	with_database("ai_two_slots", |database| async move {
+		let model = Arc::new(Model::new(true, false, false));
+		let harness = Harness::new(database, model.clone(), None, None).await?;
+		let first = harness
+			.service
+			.submit("help", "Original", actor(), None)
+			.await?;
+		let stop = db3_app::queue::Cancellation::new();
+		let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+		let worker = Worker::new(
+			harness.queue.clone(),
+			harness.host.clone(),
+			harness.queue.runtime().active_apps().job_handlers()?,
+			WorkerOptions {
+				concurrency: 2,
+				..Default::default()
+			},
+		)?
+		.with_attempt_observer(move |_, status| {
+			let _ = tx.send(status);
+		});
+		let drive = async {
+			model.entered.notified().await;
+			let other = harness
+				.service
+				.submit("help", "Independent", actor(), None)
+				.await?;
+			assert_eq!(rx.recv().await, Some(ProcessStatus::Succeeded));
+			assert_eq!(
+				harness
+					.store
+					.queued(&other.request_id, &actor())
+					.await?
+					.status,
+				"completed"
+			);
+			assert_eq!(
+				harness
+					.store
+					.queued(&first.request_id, &actor())
+					.await?
+					.status,
+				"running"
+			);
+			let context = CallContext {
+				conversation_id: Some(first.conversation_id.clone()),
+				..actor()
+			};
+			harness
+				.service
+				.steer("help", "Followup", context.clone(), "next")
+				.await?;
+			assert!(
+				harness
+					.store
+					.interrupt(&first.conversation_id, &context)
+					.await?
+					.interrupted
+			);
+			for _ in 0..2 {
+				assert_eq!(rx.recv().await, Some(ProcessStatus::Succeeded));
+			}
+			stop.cancel();
+			Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+		};
+		let (report, ()) = tokio::time::timeout(Duration::from_secs(15), async {
+			tokio::try_join!(
+				async {
+					Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
+						worker.run(stop.clone()).await?,
+					)
+				},
+				drive
+			)
+		})
+		.await??;
+		assert_eq!(
+			(report.succeeded, report.cancelled, report.aborted),
+			(3, 0, 0)
+		);
+		assert_eq!(model.calls.load(Ordering::SeqCst), 3);
+		harness.close().await;
+		Ok(())
+	})
+	.await
+}
+
+/// Two stores share only SQL, so an interrupted direct writer cannot rely on a local wakeup.
+/// A successor may finish before the original provider's late reply arrives.
+#[tokio::test]
+async fn direct_late_reply_cannot_overwrite_a_different_hosts_successor() -> TestResult {
+	with_database("ai_direct_swap", |database| async move {
+		let model = Arc::new(Model::new(true, false, false));
+		let harness = Harness::new(database.clone(), model.clone(), None, None).await?;
+		let isolated = Arc::new(AiStore::new(database.clone()));
+		let service = Ai::new(AiOptions {
+			providers: vec![model.clone()],
+			store: Some(isolated),
+			..Default::default()
+		})?;
+		let agent = Agent::new(
+			Arc::new(service),
+			"help",
+			"Help",
+			vec![],
+			AgentOptions::default(),
+		)?;
+		let mut running = Box::pin(agent.run("Original", actor()));
+		tokio::select! {
+			_ = model.entered.notified() => {}
+			result = &mut running => panic!("unexpected early finish {result:?}"),
+			_ = tokio::time::sleep(Duration::from_secs(8)) => panic!("provider never started"),
+		}
+		let id: String = sqlx::query_scalar("SELECT id FROM db3_ai_conversations")
+			.fetch_one(database.pool())
+			.await?;
+		let context = CallContext {
+			conversation_id: Some(id.clone()),
+			..actor()
+		};
+		for (message, key) in [("First", "one"), ("Second", "two")] {
+			assert!(
+				harness
+					.service
+					.steer("help", message, context.clone(), key)
+					.await?
+					.accepted
+			);
+		}
+		let receipt = harness.store.interrupt(&id, &context).await?;
+		assert!(receipt.interrupted);
+		assert_eq!(harness.process().await, ProcessStatus::Succeeded);
+		assert_eq!(harness.process().await, ProcessStatus::Succeeded);
+		model.release.add_permits(1);
+		let error = tokio::time::timeout(Duration::from_secs(8), running)
+			.await?
+			.unwrap_err();
+		assert_eq!(error.code.as_deref(), Some(AGENT_INTERRUPTED_CODE));
+		assert_eq!(error.request_id, receipt.request_id);
+		let history = harness.store.messages(&id, &context, None, 100).await?;
+		let prompts: Vec<_> = history
+			.iter()
+			.filter_map(|m| match &m.item {
+				InputItem::Message { role, content } if role == "user" => Some(content.as_str()),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(prompts, ["Original", "First", "Second"]);
+		assert_eq!(
+			history
+				.iter()
+				.filter(|m| matches!(&m.item,InputItem::Message{role,..} if role=="assistant"))
+				.count(),
+			2
+		);
+		assert_eq!(model.calls.load(Ordering::SeqCst), 3);
+		harness.close().await;
+		Ok(())
+	})
+	.await
+}

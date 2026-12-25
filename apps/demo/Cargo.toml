@@ -6,13 +6,14 @@ license.workspace=true
 version.workspace=true
 
 [features]
-default = ["vue-ssr", "image-avif", "spreadsheet-xlsx"]
+default = ["vue-ssr", "image-avif", "spreadsheet-xlsx", "document-images"]
 vue-ssr = ["dep:db3-ssr-vue"]
 image-processing = ["db3-app/image-processing"]
 image-avif = ["image-processing", "db3-app/image-avif"]
 redis-cache = ["db3-app/redis-cache"]
 redis-queue = ["db3-app/redis-queue"]
 s3-storage = ["db3-app/s3-storage"]
+document-images = ["db3-app/document-images", "image-processing"]
 spreadsheet-xlsx = ["db3-app/spreadsheet-xlsx"]
 web-push = ["db3-app/web-push"]
 passkeys = ["db3-app/passkeys"]
@@ -32,6 +33,10 @@ ulid="1"
 chrono={version="0.4",default-features=false,features=["now"]}
 rand="0.8"
 sha2="0.10"
+
+[[test]]
+name="workspace_command"
+path="tests/workspace_command.rs"
 
 [[test]]
 name="demo_application"
@@ -160,3 +165,7 @@ path="tests/auth_policy.rs"
 
 [dev-dependencies]
 futures-util="0.3"
+
+[target.'cfg(unix)'.dependencies]
+# Same locked Unix primitives already in the workspace. Only Notes launches process groups.
+nix = { version = "0.32", default-features = false, features = ["signal", "process"] }

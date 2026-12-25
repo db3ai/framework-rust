@@ -261,3 +261,101 @@ fn steering_files(row: &sqlx::mysql::MySqlRow) -> Result<Vec<String>, AiError> {
 	super::validate_user_files(&files)?;
 	Ok(files)
 }
+
+/// Stable cancellation code for a writer replaced by its unread input.
+pub const AGENT_INTERRUPTED_CODE: &str = "agent_interrupted";
+
+/// Outcome of an authorized request to process pending steering immediately.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptReceipt {
+	/// True only for the caller that committed the handoff.
+	pub interrupted: bool,
+	/// The old root, never a successor's request ID.
+	pub request_id: Option<String>,
+}
+
+impl AiStore {
+	/// Rebuilds handoff evidence from the durable root, including interrupts issued by another host.
+	pub(super) async fn report_followups(
+		&self,
+		root: &str,
+		scope: &dyn super::QueuedAttemptScope,
+	) -> Result<(), AiError> {
+		let rows=sqlx::query("SELECT submission_key,message,files FROM db3_ai_steering WHERE run_id=? AND followup_id IS NOT NULL ORDER BY id")
+			.bind(root).fetch_all(self.database.executor()).await.map_err(persistence)?;
+		let mut messages = Vec::with_capacity(rows.len());
+		for row in rows {
+			let key: Vec<u8> = row.try_get("submission_key").map_err(persistence)?;
+			messages.push(super::TakenSteering {
+				idempotency_key: String::from_utf8(key).map_err(|_| {
+					AiError::new(ErrorKind::Persistence, "invalid saved AI steering key")
+				})?,
+				message: row.try_get("message").map_err(persistence)?,
+				files: steering_files(&row)?,
+			});
+		}
+		if !messages.is_empty() {
+			scope.followups(&messages).await?;
+		}
+		Ok(())
+	}
+
+	/// Fences the active writer and dispatches its unread steering exactly once.
+	/// Already queued siblings, delivered messages and finalized results remain untouched.
+	pub async fn interrupt(
+		&self,
+		id: &str,
+		context: &CallContext,
+	) -> Result<InterruptReceipt, AiError> {
+		let mut tx = self.database.pool().begin().await.map_err(persistence)?;
+		let row = sqlx::query("SELECT * FROM db3_ai_conversations WHERE id=? FOR UPDATE")
+			.bind(id)
+			.fetch_optional(&mut *tx)
+			.await
+			.map_err(persistence)?
+			.ok_or_else(|| AiError::new(ErrorKind::Ownership, "AI conversation is unavailable"))?;
+		let conversation = conversation_row(&row)?;
+		authorize(&conversation, context)?;
+		super::store::authorize_conversation_metadata(&row, context)?;
+		let Some(root) = conversation
+			.active_request
+			.filter(|_| conversation.status == "running")
+		else {
+			return Ok(InterruptReceipt::default());
+		};
+		let queued: Option<String> =
+			sqlx::query_scalar("SELECT status FROM db3_ai_queued_runs WHERE id=? FOR UPDATE")
+				.bind(&root)
+				.fetch_optional(&mut *tx)
+				.await
+				.map_err(persistence)?;
+		if queued.as_deref().is_some_and(|state| state != "running") {
+			return Ok(InterruptReceipt::default());
+		}
+		let Some(queue) = self.promote_steering(&mut tx, id, &root).await? else {
+			return Ok(InterruptReceipt::default());
+		};
+		let mut error = AiError::new(
+			ErrorKind::Cancelled,
+			"Agent interrupted by a waiting message",
+		);
+		error.code = Some(AGENT_INTERRUPTED_CODE.into());
+		error.request_id = Some(root.clone());
+		let encoded = serde_json::to_string(&error).map_err(serialization)?;
+		sqlx::query("UPDATE db3_ai_queued_runs SET status='cancelled',error=?,writer_token=NULL WHERE id=? AND status='running'")
+			.bind(&encoded).bind(&root).execute(&mut *tx).await.map_err(persistence)?;
+		sqlx::query("UPDATE db3_ai_requests SET status='cancelled',error=?,finished_at_ms=?,attention_notice=NULL WHERE id=? AND conversation_id=?")
+			.bind(&encoded).bind(now_ms()).bind(&root).bind(id).execute(&mut *tx).await.map_err(persistence)?;
+		sqlx::query("UPDATE db3_ai_conversations SET status='cancelled',active_request=NULL,fence=fence+1,updated_at_ms=? WHERE id=?")
+			.bind(now_ms()).bind(id).execute(&mut *tx).await.map_err(persistence)?;
+		tx.commit().await.map_err(persistence)?;
+		let _ = self.interrupts.send(root.clone());
+		queue.notify_committed().await;
+		self.notify_committed(id).await;
+		Ok(InterruptReceipt {
+			interrupted: true,
+			request_id: Some(root),
+		})
+	}
+}

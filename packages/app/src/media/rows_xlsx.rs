@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 use zip::{read::ZipFile, ZipArchive};
 
 #[path = "rows_xlsx_xml.rs"]
-mod xml;
+pub(in crate::media) mod xml;
 use xml::{attribute, Cell, Xml};
 
 const MAX_ARCHIVE: u64 = 64 << 20;
@@ -23,7 +23,7 @@ const MAX_XML: u64 = 64 << 20;
 const MAX_METADATA: u64 = 1 << 20;
 static WORKBOOK_SLOTS: Semaphore = Semaphore::const_new(2);
 
-struct SpoolPath(PathBuf);
+pub(in crate::media) struct SpoolPath(PathBuf);
 
 impl Drop for SpoolPath {
 	/// Removes only the private file created for this workbook.
@@ -69,7 +69,7 @@ pub(super) async fn read(source: Reader, input: RowsInput) -> Result<MediaRows, 
 }
 
 /// Creates an exclusive staging file; the guard follows the file through cancellation and errors.
-fn create_spool() -> Result<(SpoolPath, File), RowsError> {
+pub(in crate::media) fn create_spool() -> Result<(SpoolPath, File), RowsError> {
 	let path = std::env::temp_dir().join(format!("db3-rows-{}.xlsx", ulid::Ulid::new()));
 	let mut options = OpenOptions::new();
 	options.create_new(true).read(true).write(true);

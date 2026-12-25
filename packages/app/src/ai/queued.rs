@@ -189,7 +189,18 @@ impl QueuedAgentRegistry {
 			return JobOutcome::Fail("invalid queued AI payload".into());
 		};
 		let mut scope = None;
-		let outcome = self.execute_claim(id, &job, &mut scope).await;
+		let mut outcome = self.execute_claim(id, &job, &mut scope).await;
+		// An interrupt can commit while the provider is returning or approval is pending.
+		// Surface the persisted cancellation reason even if a late write hit the fence first.
+		if matches!(&outcome, Err(error) if error.kind == ErrorKind::Cancelled) {
+			if let Ok(Some(saved)) = sqlx::query_scalar::<_, String>(
+				"SELECT error FROM db3_ai_queued_runs WHERE id=? AND job_id=? AND status='cancelled' AND error IS NOT NULL"
+			).bind(id).bind(&job.delivery.record.id).fetch_optional(self.store.database.executor()).await {
+				if let Ok(error) = serde_json::from_str::<AiError>(&saved) {
+					outcome = Err(error);
+				}
+			}
+		}
 		let mut closed = outcome.is_ok();
 		if let Err(error) = &outcome {
 			let ordinary = !matches!(
@@ -228,6 +239,7 @@ impl QueuedAgentRegistry {
 						.bind(id).bind(&job.delivery.record.id)
 						.fetch_optional(self.store.database.executor()).await;
 					if matches!(status, Ok(Some(status)) if matches!(status.as_str(), "failed" | "blocked" | "cancelled")) {
+						let _ = self.store.report_followups(id, scope.as_ref()).await;
 						let _ = scope.observe(QueuedAgentEvent::Failed(error)).await;
 					}
 				}
@@ -423,6 +435,7 @@ impl QueuedAgentRegistry {
 		}
 		self.store.finish_run(&lease, &Ok(result.clone()), completed.checkpoint.as_ref()).await?;
 		if let Some(scope) = scope.as_ref() {
+			let _ = self.store.report_followups(id, scope.as_ref()).await;
 			if let Ok(id) = super::store::retained_item_id(&lease.request_id, &format!("provider:{}:assistant", result.request_id)) {
 				let _ = scope.observe(QueuedAgentEvent::MessageCompleted { id: &id, text: &result.text }).await;
 			}
@@ -464,7 +477,12 @@ impl QueuedAgentRegistry {
 				if error.code.as_deref() == Some("stream_output") {
 					error.kind = ErrorKind::InvalidOutput;
 				}
-				self.store.release_queued(lease, &error).await?;
+				if let Err(release) = self.store.release_queued(lease, &error).await {
+					// An interrupt has already closed the root and atomically dispatched its successors.
+					if release.kind != ErrorKind::Cancelled || error.code.as_deref() != Some(super::AGENT_INTERRUPTED_CODE) {
+						return Err(release);
+					}
+				}
 				Err(error)
 			}
 		}

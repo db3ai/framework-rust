@@ -32,6 +32,12 @@ pub trait QueuedAttemptScope: Send + Sync {
 		Box::pin(async { Ok(()) })
 	}
 
+	/// Reports messages committed to successor jobs, in submission order, before the terminal event.
+	/// These messages were never delivered through the current turn's Steered event.
+	fn followups<'a>(&'a self, _messages: &'a [TakenSteering]) -> AiFuture<'a, ()> {
+		Box::pin(async { Ok(()) })
+	}
+
 	/// Runs app checks against the finalized result before the worker commits success.
 	/// A failed check can retry against the same output using the queue's retry policy.
 	fn complete<'a>(&'a self, _result: &'a AgentResult) -> AiFuture<'a, ()> {

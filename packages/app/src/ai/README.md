@@ -351,6 +351,81 @@ snapshot exposes its kind, urgency and note. Read receipts and cancellation
 leave prior attention intact. The application decides how to approve or
 resume the work.
 
+## Run commands with a coding agent
+
+Register `CodingShell` only on agents allowed to run commands. An agent that
+reviews security can use read-only inspection tools without inheriting a shell.
+The caller supplies a `CodingCommandRunner` that checks the workspace and
+command policy. Notes enables its runner only when the operator provides an
+absolute `DB3_NOTES_SHELL_RUNNER` path. That program receives one argument.
+It must enforce isolation, resource limits and allowed operations.
+
+```rust
+let shell = CodingShell::new(runner, CodingShellOptions::default())?
+	.with_check_in(std::time::Duration::from_secs(30));
+let agent = Agent::new(ai, "coder", instructions, vec![std::sync::Arc::new(shell)], AgentOptions::default())?;
+```
+
+A command defaults to ten minutes and is capped at thirty minutes by default.
+The call deadline can shorten either limit. Each stream keeps at most 20,000
+UTF-16 units of command text by default, plus the omission marker. A smaller
+requested limit applies to both streams. The Responses receipt echoes the
+requested `max_output_length` exactly and omits it when absent.
+
+After a check-in, the shell reports the command number, elapsed time and
+remaining unstarted commands. The provider can issue the following tool call.
+
+```json
+{"id":1,"action":"wait","seconds":60}
+```
+
+`running_command` accepts `wait` for 5–300 seconds or `stop` for one command.
+The wait window never extends the command deadline. The model receives only
+new output. Runners can implement `run_with_output` and call `CommandOutput::write`
+with decoded chunks. The default runner supplies output on completion.
+Handles are local to the current turn, with up to 32 outstanding handles.
+Turn exit, retry and cancellation end their tasks. The Notes gateway kills its
+Unix process group. Other runners must clean up their own child processes.
+
+## Interrupt a turn for a waiting message
+
+Use an authorized actor and scope from the application. Offer **Send now**
+only after accepting guidance. An ordinary stop also cancels queued follow-ups.
+
+```rust
+let accepted = queued.steer("help", "Use the blue logo", context.clone(), key).await?;
+if accepted.accepted {
+	let receipt = store.interrupt(conversation_id, &context).await?;
+	if receipt.interrupted {
+		println!("Interrupted {:?}", receipt.request_id);
+	}
+}
+```
+
+The `context` includes `conversation_id`. A true receipt identifies the
+interrupted request. Idle, already-read and provider-finalized turns return
+false. One SQL transaction queues unread messages with their files, closes the
+old request with `agent_interrupted` and revokes its writer fence. An enqueue
+failure rolls the transaction back. The old provider cannot commit a late reply.
+Workers sharing the store wake on the committed interrupt. Other processes
+observe the fence on their existing five-second ownership check.
+
+In a `QueuedAttemptScope`, `QueuedAgentEvent::Steered` reports guidance
+read by this turn. Implement `followups` for messages passed to successor jobs.
+Use the submission key for idempotent application effects. The SQL receipt
+remains authoritative if an observer is unavailable.
+
+## Include pictures from Word files
+
+With the `document-images` feature, a scoped `DocumentSource::pictures` can
+call `Media::document_images`, render each private picture and return
+`DocumentPictures`. See the [Notes resolver](../../../../apps/demo/src/note_files.rs).
+The Responses adapter adds placement text and images only after the receiving
+account accepts the parent file. It preserves the existing request limit of
+16 images and 40,000,000 bytes, including standalone pictures. The media
+extractor admits up to 20 pictures, so surplus entries can be reported as
+skipped. A failed picture extraction leaves the document usable.
+
 ## Coordinate provider capacity
 
 Initialize the AI schema with `AiStore::install`. Share the MariaDB database

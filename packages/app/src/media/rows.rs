@@ -9,7 +9,7 @@ use std::{fmt, io};
 mod delimited;
 #[cfg(feature = "spreadsheet-xlsx")]
 #[path = "rows_xlsx.rs"]
-mod xlsx;
+pub(super) mod xlsx;
 
 const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const MAX_COLUMNS: usize = 16_384;

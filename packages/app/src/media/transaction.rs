@@ -41,6 +41,7 @@ impl Media {
 		let file = file_row(row)?;
 		scope.execute(sqlx::query("UPDATE db3_media_files SET status='deleting',public=FALSE WHERE id=? AND library_id=? AND status IN ('ready','deleting')").bind(id).bind(&library.id)).await.map_err(scoped)?;
 		Ok(Some(RetiredMediaFile {
+			children: document_images::retire_children(scope, &file).await?,
 			file,
 			transaction: scope.clone(),
 			owner: Arc::clone(&self.retirement_owner),

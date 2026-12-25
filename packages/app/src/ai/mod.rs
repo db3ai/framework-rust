@@ -22,6 +22,8 @@ pub use coding_image::{CodingImageReader, CodingImageViewer};
 mod coding_plan;
 pub use coding_plan::CodingPlan;
 mod coding_shell;
+mod running_command;
+pub use running_command::CommandOutput;
 pub use coding_shell::{CodingCommandResult, CodingCommandRunner, CodingShell, CodingShellOptions};
 mod compaction;
 mod computer;
@@ -116,7 +118,7 @@ pub use defined_agent::{
 	parse_agent_definition, render_agent_instructions, AgentDefinition, AgentToolReference,
 };
 pub use documents::{
-	is_model_document_type, matches_document_signature, DocumentSource, DocumentUploader,
+	is_model_document_type, matches_document_signature, DocumentPicture, DocumentPictures, DocumentSource, DocumentUploader,
 	ModelDocument,
 };
 pub use file_views::{agent_file_target, AGENT_FILE_CHARACTERS};
@@ -139,7 +141,7 @@ pub use queued::{QueuedAgentRegistry, QueuedAgents, QueuedRun, QueuedRunHooks, Q
 mod queued_lifecycle;
 pub use queued_lifecycle::{QueuedAgentEvent, QueuedAttemptScope, TakenSteering};
 pub use queued_constructor::QueuedAgentState;
-pub use steering::SteeringReceipt;
+pub use steering::{InterruptReceipt, SteeringReceipt, AGENT_INTERRUPTED_CODE};
 pub use store::{AiStore, AiStoreChanges, Conversation, StoredMessage, StoredRequest};
 pub use text_generation::TextGenerationOptions;
 pub use user_files::{

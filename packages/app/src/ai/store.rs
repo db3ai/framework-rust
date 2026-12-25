@@ -113,11 +113,13 @@ pub struct AiStore {
 	pub(super) observer: Option<ConversationObserver>,
 	pub(super) attention_delivery: Arc<OnceLock<Arc<dyn AttentionDelivery>>>,
 	pub(super) steering_runtime: Arc<Mutex<Weak<RuntimeSession>>>,
+	/// Same-process wakeups for interrupted roots. Cross-process workers use their existing writer check.
+	pub(super) interrupts: tokio::sync::broadcast::Sender<String>,
 }
 impl AiStore {
 	/// Binds the application's existing pool without opening another connection pool.
 	pub fn new(database: Database) -> Self {
-		Self { database, changes:None, observer: None, steering_runtime: Arc::default(), attention_delivery: Arc::default() }
+		Self { database, interrupts: tokio::sync::broadcast::channel(64).0, changes:None, observer: None, steering_runtime: Arc::default(), attention_delivery: Arc::default() }
 	}
 	/// Attaches postcommit realtime publication without making it part of SQL acceptance.
 	pub fn with_changes(mut self,changes:Arc<dyn AiStoreChanges>)->Self { self.changes=Some(changes);self }
@@ -330,6 +332,13 @@ impl AiStore {
 			|| row.try_get::<u64, _>("fence").map_err(persistence)? != lease.fence
 			|| row.try_get::<String, _>("status").map_err(persistence)? != "running"
 		{
+			let saved: Option<String> = sqlx::query_scalar("SELECT error FROM db3_ai_requests WHERE id=? AND conversation_id=? AND status='cancelled'")
+				.bind(&lease.request_id).bind(&lease.conversation_id)
+				.fetch_optional(self.database.executor()).await.map_err(persistence)?.flatten();
+			if let Some(error) = saved.and_then(|s| serde_json::from_str::<AiError>(&s).ok())
+				.filter(|e| e.code.as_deref() == Some(super::AGENT_INTERRUPTED_CODE)) {
+				return Err(error);
+			}
 			return Err(AiError::new(
 				ErrorKind::Cancelled,
 				"AI conversation writer was stopped or replaced",
