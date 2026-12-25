@@ -1,5 +1,205 @@
 # Framework edition contracts
 
+## Background jobs
+
+### Generate a background job
+
+Run `queue:make-job ReviewSavedNoteJob` with the edition's CLI. Use a PascalCase
+name ending in `Job`. The command can run without application configuration.
+It writes a new file and refuses a duplicate, including a competing create.
+The generated decoder requires a non-blank string `message`. The unfinished
+handler fails explicitly. Implement the work and register the job before dispatch.
+
+| Edition | Application source |
+| --- | --- |
+| TypeScript | `server/jobs/ReviewSavedNoteJob.ts` |
+| Go | `jobs/review_saved_note_job.go` |
+| Rust | `src/jobs/review_saved_note_job.rs` |
+
+The Rust app prefix comes from its job catalogue. Editors can call the job
+template operation to preview the same source. The durable fixture installs
+`review_labels.review_saved_note_job`, records its unfinished failure and
+runs the authored handler in a separate worker. Uninstalling the feature
+withdraws job admission and retains the failed delivery.
+[Shared cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/queue-job-generation-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-queue-job-generation.mjs)
+
+### Dispatch a job from the console
+
+Use `queue:dispatch JOB [JSON_OBJECT]` to submit a delivery through the running
+edition's durable queue. The command resolves the job before it enqueues.
+With an installed Notes summary, dispatch
+`demo.refresh-workspace-summary` to `notes-scheduled` and consume it in a
+separate worker configured for that queue. If omitted, the payload is `{}`.
+Use `--queue`, `--delay` in seconds and `--tries` to choose the destination,
+earliest claim time and attempt budget.
+
+The acknowledgement contains the new delivery ID. Only the worker runs the
+handler. The Notes test checks that a malformed payload is refused and that
+the summary worker processes an ordinary dispatch alongside scheduled runs.
+
+[Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#dispatch-a-job-from-the-console) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#dispatch-a-job-from-the-console) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#dispatch-a-job-from-the-console)
+
+### Declare jobs in a feature app
+
+Give a declared job a stable identity and bind its executable handler in the
+feature package. The worker resolves the handler from its installed release.
+Keep the payload contract compatible while previous workers serve. Choose an
+active queue when dispatching. Disabled or removed packages leave earlier
+receipts available and their jobs are withdrawn from new producer admission.
+
+The Notes package case sends a Note Labels job from the new build after an
+additive expansion. In Go and Rust the previous worker executes the package's
+callback after both direct dispatch and a manual scheduler run. The console
+finds the completed run by delivery ID, including after package removal.
+The Go retained-run test checks saved progress, recurrence and retirement.
+TypeScript's Social lifecycle case verifies restoration on a fresh worker.
+[Notes package test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-feature-packages.mjs) · [TypeScript lifecycle test](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/apps/tests/Apps.test.ts) · [Go app reference](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/apps/README.md#declare-jobs-and-schedules) · [Rust app reference](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/packages/app/src/apps/README.md)
+
+### Configure job retries
+
+Persist the backoff and retry window when accepting a job. Linear backoff
+multiplies the base delay by the consumed attempt count. Exponential backoff
+doubles the delay after each failed attempt. Apply the cap first, sample the
+upper half of the capped delay when jitter is enabled, and round up to a whole
+second. An explicit zero delay makes an ordinary retry available immediately.
+
+The window starts at acceptance and becomes an absolute deadline. An ordinary
+failure ends the job when the next retry would fall after that deadline or the
+worker has used the attempt budget. A permanent error also ends the job.
+An explicit deferral returns the job to the queue without spending an attempt
+and keeps its original retry deadline. The deadline governs ordinary retries
+after failures. A first delivery can still start after the deadline.
+
+Use `QUEUE_RETRY_BACKOFF`, `QUEUE_RETRY_DELAY_SECONDS`,
+`QUEUE_RETRY_MAX_DELAY_SECONDS` and `QUEUE_RETRY_JITTER` for process defaults,
+or pass a policy with the individual dispatch. The native MariaDB adapters
+continue to use their fixed retry delay for deliveries without an accepted
+backoff. Apply the additive queue migration to read or write the native policy.
+
+The shared tests check the persisted delay and attempt state in MariaDB. Notes
+then runs a provider refusal, a deadline that prevents another retry and a
+successful replay using the ordinary worker and console commands.
+[Shared timing cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/queue-retry-policy-v1.json) · [Notes provider test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs)
+
+### Inspect failed deliveries
+
+`queue:failed --limit=25` returns an array of terminal deliveries from the
+configured MariaDB or Redis transport, newest first. The default is 100 and
+the limit accepts integers from 1 through 500. Each entry has `id`,
+`connection`, `queue`, `job`, `maxTries`, `exception` and `failedAt`.
+IDs are opaque strings. The response omits payloads and limits diagnostics
+to the first 300 characters of the first line. `failedAt` is UTC ISO 8601
+with milliseconds. Older Go MariaDB failures without a stored time return
+`null`. Use the listed ID for ordinary queue replay.
+
+[MariaDB Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs) · [Redis Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs)
+
+### Replay a failed queue job
+
+An authorized operator can replay a retained MariaDB failure after repairing
+the cause. A waiting, running or missing delivery cannot serve as the source.
+Each replay keeps the handler, payload, queue, attempt limit and backoff by
+default. It starts with a fresh ID and budget and keeps the original failure
+and idempotency key. Operators can set a queue, delay, backoff and retry window.
+Lineage holds the immediate failure ID and the TypeScript source UUID.
+Native acceptance and lineage commit together.
+
+The shared test inspects a delayed replacement and completes an immediate
+one on its first attempt. Native cases reject the lineage write and check
+rollback. After simulated Resend refuses an unread-notification delivery,
+Notes lists the failure and replays its ID with the original provider key.
+Native producers check the saved handler and version against the active catalogue.
+
+[Notes provider replay test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs)
+[Shared replay fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/queue-replay.json) · [TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#replay-a-failed-queue-job) · [Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#replay-a-failed-queue-job) · [Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#replay-a-failed-queue-job)
+
+### Chain queue jobs
+
+Only a successful step releases its successor, which inherits the queue,
+attempt limit and backoff. Replay keeps the held tail, and app maintenance
+checks pending steps. Native SQL commits completion and promotion together.
+Redis commits parent completion, any retained result and successor admission
+under the same lease. For recorded jobs, a replacement lease on the accepted
+delivery can finish promotion after MariaDB commits the parent. A second
+publication with a new delivery ID only acknowledges its own receipt.
+
+Notes replays a failed count check after adding a note. On Redis it rotates
+the producer, recovering parent worker and successor worker across the three
+editions. The fixture also resumes a recorded chain after SQL completion.
+[Notes chain test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs)
+
+### Batch queue jobs
+
+Each submission is accepted independently in input order. Acceptance stops
+at the first error and the acknowledged receipts stay live. Go and Rust return
+those receipts with the error. Execution order belongs to the worker. Notes
+runs the summary even when its peer count check fails, and MariaDB cases
+reject the second submission to verify the first remains queued.
+Use `--composed` or `--composed-redis` to run the batch and chain cases together.
+[Notes queue composition test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs)
+
+### Record a job run
+
+MariaDB retains the authorized tenant, input, checkpoints and attempts.
+Deliveries carry only `runId` and `deliveryKey`. The shared cases cover
+completion, failure, blocking, cancellation, retry and deferral. A new lease
+marks the prior attempt interrupted and fences its writes. Children check
+ancestor cancellation. The delivery and run recover together after an
+interrupted SQL settlement.
+
+Notes stores the count, attempt and events whether submitted through
+`queue:record-summary` or `queue:dispatch demo.record-workspace-summary`.
+Named dispatch prepares the run before acceptance and returns the delivery
+ID. Use `{"tenantId":"notes-workspace"}` and target `notes-scheduled`.
+
+A schedule can target the same retained job. The shared fixture links the
+occurrence to its delivery and verifies saved input, tenant and result after
+the worker commits. Go creates the scheduler with the installed queue.
+[Scheduled job fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/scheduler-v1.json)
+
+For Redis, set `QUEUE_DRIVER=redis` and share `QUEUE_REDIS_URL` and
+`QUEUE_REDIS_PREFIX` between the producer and worker. Redis and MariaDB
+commit separately. A rejected publication stays visible before the first
+attempt. The worker saves the result before acknowledging Redis and uses
+the retained outcome to acknowledge terminal redeliveries.
+
+[Versioned lifecycle fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/job-run-lifecycle-v1.json) · [Notes scheduler process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs)
+
+### Cancel a waiting delivery
+
+Notes uses `queue:cancel-delivery DELIVERY_ID` in all three editions.
+Successful cancellation returns `{"cancelled":true}`. The run keeps its
+original tenant, input and generation. It records a completion timestamp
+and a `cancelled` status without adding an attempt. A claimed delivery remains
+eligible for cooperative cancellation through the run API.
+
+MariaDB commits the removal with the run's outcome. Scheduled retirement
+commits the linked occurrence removal with the same transaction. Redis
+removes ready or delayed work and keeps a receipt until MariaDB accepts the
+outcome. Retry the same delivery ID after a connection or persistence error.
+The shared Notes case rejects the history update and verifies rollback on
+MariaDB and recovery using the Redis receipt.
+
+[Notes process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs) · [Schedule fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/scheduler-v1.json)
+
+### Prune recorded job history
+
+Retention compares the run's ULID creation time to the cutoff and preserves
+records created exactly at the cutoff. Waiting, running and blocked runs
+remain available. Per-type windows override completed and cancelled runs.
+Failures use the failed window. Child runs follow their own age and status.
+
+The full policy validates before cleanup. Each batch removes up to 500 runs
+with their attempts and events in one transaction. The return count excludes
+diagnostic records. The shared cases exercise a rejected batch, concurrent
+cleaners and retries through the TypeScript, Go and Rust MariaDB APIs.
+
+The Notes command `queue:prune-runs` uses the default 30-day completed and
+cancelled window and 90-day failure window. The process test runs each
+edition's normal migration and command against seeded history.
+
+[Retention cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/job-run-retention-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-job-run-retention.mjs)
+
 ## Read application configuration
 
 Build settings from an explicit environment source at startup. A reader can
@@ -33,12 +233,12 @@ uses the same limit for uploads, captures and generated illustrations.
 Supplying an invalid value prevents it from serving. Restart the role to
 apply an updated limit.
 
-The configuration fixture (`contracts/fixtures/config-v1.json`) runs through each
+The [configuration fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/config-v1.json) runs through each
 edition's repository and environment API. The durable suite restarts Notes
 with a changed limit and tests the exact upload boundary at each boot.
-Go reference (`../go/config/README.md`) ·
-Rust reference (`../rust/packages/app/src/config/CONTRACTS.md`) ·
-TypeScript reference (`packages/app/src/config/README.md`)
+[Go reference](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/config/README.md) ·
+[Rust reference](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/packages/app/src/config/CONTRACTS.md) ·
+[TypeScript reference](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/config/README.md)
 
 ## Create a project from a local release
 
@@ -70,9 +270,9 @@ node /path/to/typescript/packages/create/bin/create.mjs my-notes --edition go --
 Use `--edition rust` for the Rust version. Follow the generated README to
 set up MariaDB, build, migrate, and start the web and worker roles. The
 TypeScript edition uses matching local npm tarballs for Create, Pure and App.
-Go setup (`../go/README.md#create-a-project-from-a-local-release`) ·
-Rust setup (`../rust/docs/EDITION.md#create-a-project-from-a-local-release`) ·
-TypeScript setup (`apps/starter/README.md#create-a-project-from-a-local-release`)
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#create-a-project-from-a-local-release) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#create-a-project-from-a-local-release) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#create-a-project-from-a-local-release)
 
 Set `DB3_TEST_DATABASE_URL` to disposable loopback MariaDB and run
 `node --import tsx contracts/test-native-consumers.mjs ../go ../rust` for the
@@ -98,14 +298,14 @@ and retire only linked scheduled deliveries that have never started. Active
 or uncertain processes block app changes. The shared fixture queues a real
 scheduled occurrence and an ordinary delivery, refuses removal while ordinary
 work exists, and retires the waiting schedule after draining that work.
-App-owned scheduling fixture (`contracts/fixtures/scheduler-v1.json`)
+[App-owned scheduling fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/scheduler-v1.json)
 
 Go's Notes example installs the optional workspace summary through its
 catalogue. The process case starts the web and worker in independent
 invocations, checks live-process refusal, disables and re-enables the
 feature, uninstalls it, then reinstalls it and reads the saved Notes again.
 The packaged Go candidate installs the same feature from its compiled source.
-TypeScript setup (`apps/starter/README.md#install-a-feature-app`) · Go setup (`../go/README.md#install-a-feature-app`) · Rust setup (`../rust/docs/EDITION.md#install-a-feature-app`)
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#install-a-feature-app) · [Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#install-a-feature-app) · [Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#install-a-feature-app)
 
 Go and Rust also support reviewed app expansions while admitted processes
 serve traffic. Both check the old release's migration history and declared
@@ -113,7 +313,7 @@ job and schedule behavior. The Go Notes process check compiles separate
 releases, adds the scheduler index with the older roles still serving,
 settles jobs across releases and restarts the older web on the expanded
 database.
-Go two-binary Notes test (`contracts/test-go-notes-expansion.mjs`) · Shared migration fixture (`contracts/fixtures/migration-upgrade-v1.json`)
+[Go two-binary Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-go-notes-expansion.mjs) · [Shared migration fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/migration-upgrade-v1.json)
 
 ## Install a packaged feature app
 
@@ -138,9 +338,9 @@ builds standalone Notes projects. It installs, upgrades, removes and
 reinstalls the feature against MariaDB and checks the retained row. Run
 `cargo fetch --locked` in the Rust checkout to cache its pinned dependencies
 before running the native case offline.
-Shared package lifecycle fixture (`contracts/fixtures/feature-package-v1.json`) ·
-Native Notes test (`contracts/test-native-feature-packages.mjs`) ·
-TypeScript package test (`scripts/tests/framework-app-consumer.test.mjs`) ·
+[Shared package lifecycle fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/feature-package-v1.json) ·
+[Native Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-feature-packages.mjs) ·
+[TypeScript package test](https://github.com/db3ai/framework/blob/framework-v0.2.0/scripts/tests/framework-app-consumer.test.mjs) ·
 [Cargo local registries](https://doc.rust-lang.org/cargo/reference/source-replacement.html#local-registry-sources)
 
 ## Open a packaged feature in the browser
@@ -158,7 +358,7 @@ shadow root.
 The native package case compares manifests and checks old asset URLs after
 upgrade and disable. Pass `--browser` to verify lazy loading, styles,
 authenticated note access and view cleanup in Chrome.
-Notes package acceptance case (`contracts/test-native-feature-packages.mjs`)
+[Notes package acceptance case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-feature-packages.mjs)
 
 ## Show app navigation for the current viewer
 
@@ -171,7 +371,7 @@ app ID to `unavailable`. App identity comes from the registry.
 In native Notes, choose a workspace under **Installed apps**. Its memo API
 and assets check session, ownership and current activation on every request.
 Navigation refreshes on scope changes, focus and app callbacks.
-Viewer fixture (`contracts/fixtures/app-navigation-v1.json`) · Workspace test (`contracts/test-notes-workspaces.mjs`)
+[Viewer fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-navigation-v1.json) · [Workspace test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspaces.mjs)
 
 ## Inspect the app catalogue
 
@@ -196,7 +396,7 @@ When an expansion is staged in Go or Rust, `installedVersion` remains the
 serving release and `expandingTo` identifies the pending target.
 TypeScript retains schedule metadata observed during the installed release's
 boot. Earlier receipts may contain only identity, version, state and dependencies.
-Catalogue fixture (`contracts/fixtures/app-management-v1.json`) · Retained package case (`contracts/test-native-feature-packages.mjs`)
+[Catalogue fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-management-v1.json) · [Retained package case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-feature-packages.mjs)
 
 ## Run app lifecycle hooks
 
@@ -212,7 +412,7 @@ Go and Rust also exercise transactional setup and withdrawal, failed cleanup
 retry and the maintenance guard while cleanup is still unresolved. Go Notes publishes the
 workspace summary through its start hook. Rust Notes uses the hook for its
 notification listener.
-Shared lifecycle fixture (`contracts/fixtures/app-lifecycle-v1.json`) · TypeScript guide (`apps/starter/README.md#run-app-lifecycle-hooks`) · Go guide (`../go/README.md#run-app-lifecycle-hooks`) · Rust guide (`../rust/docs/EDITION.md#run-app-lifecycle-hooks`)
+[Shared lifecycle fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-lifecycle-v1.json) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#run-app-lifecycle-hooks) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#run-app-lifecycle-hooks) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#run-app-lifecycle-hooks)
 
 ## Manage a feature app online
 
@@ -232,7 +432,7 @@ memo route unavailable. Enabling or reinstalling restores the saved memo and
 its existing workspace switch. Native Notes runs this control route in its
 web-only role and checks for additional runtime registrations before draining.
 
-Management fixture (`contracts/fixtures/app-management-v1.json`) · Notes process test (`contracts/test-notes-workspaces.mjs`) · TypeScript guide (`apps/starter/README.md#manage-a-feature-app-online`) · Go guide (`../go/README.md#manage-a-feature-app-online`) · Rust guide (`../rust/docs/EDITION.md#manage-a-feature-app-online`)
+[Management fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-management-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspaces.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#manage-a-feature-app-online) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#manage-a-feature-app-online) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#manage-a-feature-app-online)
 
 ## Activate a workspace feature
 
@@ -253,7 +453,7 @@ installs Workspace Notes through each edition's CLI, checks cross-account and
 sibling isolation, and reads the memo after web replacement. It also verifies
 the scope and memo survive account merge, withdrawal and reinstall.
 Run it from source and installed packages as `auth.workspace-feature-scope.v1`.
-Plugin scope fixture (`contracts/fixtures/app-plugins-v1.json`) · Notes process test (`contracts/test-notes-workspaces.mjs`) · TypeScript guide (`apps/starter/README.md#activate-a-workspace-feature`) · Go guide (`../go/README.md#activate-a-workspace-feature`) · Rust guide (`../rust/docs/EDITION.md#activate-a-workspace-feature`)
+[Plugin scope fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-plugins-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspaces.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#activate-a-workspace-feature) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#activate-a-workspace-feature) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#activate-a-workspace-feature)
 
 ## Retire storage across releases
 
@@ -272,8 +472,8 @@ The native Notes case exercises the reviewed artefacts, metadata-only
 retirement, premature cleanup refusal, live compatibility, changed migration
 metadata and fresh installation. The TypeScript reference exercises the same
 two-release boundary through its app migration manager.
-Native Notes migration case (`contracts/test-native-table-design-release.mjs`) ·
-TypeScript migration case (`packages/app/src/apps/tests/AppsRollback.test.ts`)
+[Native Notes migration case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-table-design-release.mjs) ·
+[TypeScript migration case](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/apps/tests/AppsRollback.test.ts)
 
 ## Reverse an authored app migration
 
@@ -289,12 +489,12 @@ reversal acknowledgement and verify that repair checks the exact migration
 checksum before recording the inspected outcome. The Go process case uses a
 third compiled fixture release, runs the native commands and reads the saved
 note from the reinstalled app. TypeScript uses Knex's existing migration ledger.
-Migration fixture (`contracts/fixtures/migration-upgrade-v1.json`) · Go Notes process test (`contracts/test-go-notes-expansion.mjs`) · TypeScript guide (`apps/starter/README.md#reverse-an-authored-app-migration`) · Go guide (`../go/README.md#reverse-an-authored-app-migration`) · Rust guide (`../rust/docs/EDITION.md#reverse-an-authored-app-migration`)
+[Migration fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/migration-upgrade-v1.json) · [Go Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-go-notes-expansion.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#reverse-an-authored-app-migration) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#reverse-an-authored-app-migration) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#reverse-an-authored-app-migration)
 
 The Review Labels gate verifies earlier-release admission after expansion.
 It drains the roles, reverses the added column and reads the same row and
 note after reinstalling.
-Review Labels lifecycle fixture (`contracts/test-notes-app-migrations.mjs`)
+[Review Labels lifecycle fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-app-migrations.mjs)
 
 ## Memoize request lookups
 
@@ -314,7 +514,7 @@ Notes uses scoped bearer verification for authenticated HTTP requests. The
 test runs concurrent requests for two accounts and verifies that the next
 request observes a committed sign-out. The shared API cases also run through
 freshly installed packages.
-Shared cases (`contracts/fixtures/request-context-v1.json`) · Source, Notes and package runner (`contracts/test-request-context.mjs`) · TypeScript guide (`apps/starter/README.md#memoize-request-lookups`) · Go guide (`../go/README.md#memoize-request-lookups`) · Rust guide (`../rust/docs/EDITION.md#memoize-request-lookups`)
+[Shared cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/request-context-v1.json) · [Source, Notes and package runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-request-context.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#memoize-request-lookups) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#memoize-request-lookups) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#memoize-request-lookups)
 
 ## Drain and cancel HTTP work
 
@@ -328,7 +528,7 @@ streaming and confirms the connection closes without a partial note. It then
 holds a second import through shutdown, verifies admission has closed, and
 lets the source finish. After restarting the same project and database,
 only the owner can read the complete note.
-Notes process fixture (`contracts/test-notes-link-import.mjs`) · TypeScript guide (`apps/starter/README.md#drain-and-cancel-http-work`) · Go guide (`../go/README.md#drain-and-cancel-http-work`) · Rust guide (`../rust/docs/EDITION.md#drain-and-cancel-http-work`)
+[Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-link-import.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#drain-and-cancel-http-work) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#drain-and-cancel-http-work) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#drain-and-cancel-http-work)
 
 ## Bound request bodies
 
@@ -348,7 +548,7 @@ session and ownership checks, including for chunked uploads. Binary
 attachments have an independent upload limit. The shared fixture splits
 UTF-8 across chunks and checks that rejected writes leave saved records
 and file revisions intact.
-Shared cases (`contracts/fixtures/notes-http-body-limits-v1.json`) · Notes process fixture (`contracts/test-notes-link-import.mjs`) · TypeScript guide (`apps/starter/README.md#bound-request-bodies`) · Go guide (`../go/README.md#bound-request-bodies`) · Rust guide (`../rust/docs/EDITION.md#bound-request-bodies`)
+[Shared cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-http-body-limits-v1.json) · [Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-link-import.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#bound-request-bodies) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#bound-request-bodies) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#bound-request-bodies)
 
 ## Build application links
 
@@ -366,7 +566,7 @@ resolved links in redirects or fetches.
 The shared fixture checks origin selection, escaped paths, internationalized
 hosts and invalid settings. The Notes recovery worker checks an explicit
 `APP_ORIGIN` with both fallback variables set to other URLs.
-URL fixture (`contracts/fixtures/application-url-v1.json`) ·
+[URL fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/application-url-v1.json) ·
 [Recovery mail check](#recover-a-password-through-mail)
 
 ## Import a linked note
@@ -399,7 +599,7 @@ and gzip sources. It checks the normal owner and origin rules, refuses a
 redirect outside the selected origin and rejects oversized decoded content.
 It verifies the upstream connection closes after a deadline or client
 disconnect, and that only successful imports produce private notes.
-Source fixture (`contracts/fixtures/notes-link-import-v1.json`)
+[Source fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-link-import-v1.json)
 
 ## Guard browser traffic
 
@@ -426,8 +626,8 @@ The conformance check starts the three Notes proxy commands and an owned
 Chromium process with disposable HTTP and HTTPS origins. It verifies the
 authentication challenge, redirects, cookies, resource filtering, certificate
 verification, private-address refusal and closure of an active TLS stream.
-Browser fixture (`contracts/fixtures/browser-network-v1.json`) ·
-Browser process test (`contracts/test-notes-browser-proxy.mjs`)
+[Browser fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/browser-network-v1.json) ·
+[Browser process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-browser-proxy.mjs)
 
 ### Capture a rendered page into a note
 
@@ -456,8 +656,8 @@ file only while the same account owns the note.
 The fixture checks real Chromium rendering by reading a pixel set by page
 JavaScript. It also checks the owner boundary, exact origin, requests
 cancelled mid-capture, notes deleted mid-capture, and private downloads.
-Capture fixture (`contracts/fixtures/notes-page-capture-v1.json`) ·
-Notes capture process test (`contracts/test-notes-page-capture.mjs`)
+[Capture fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-page-capture-v1.json) ·
+[Notes capture process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-page-capture.mjs)
 
 ## Validate request data
 
@@ -473,8 +673,8 @@ unknown fields with HTTP 400 before saving. Limits are 120 and 20,000
 UTF-16 units. The session supplies the owner. The durable test sends the same
 requests to each server and checks that the saved note and owner survive
 rejected writes.
-Rule cases (`contracts/fixtures/request-validation-v1.json`) ·
-Notes HTTP case (`contracts/test-notes-request-validation.mjs`)
+[Rule cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/request-validation-v1.json) ·
+[Notes HTTP case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-request-validation.mjs)
 
 ## Describe an app API
 
@@ -523,11 +723,11 @@ browser download. The response uses the saved media type and filename.
 HTML and SVG carry a sandbox policy.
 Go and Rust read version creation times from the timestamped file IDs.
 
-Shared API fixture (`contracts/fixtures/notes-route-tools-v1.json`) ·
-Input cases (`contracts/fixtures/notes-route-inputs-v1.json`) ·
-Upload cases (`contracts/fixtures/notes-route-upload-v1.json`) ·
-Download cases (`contracts/fixtures/notes-route-download-v1.json`) ·
-Notes API and tool test (`contracts/test-notes-route-tools.mjs`)
+[Shared API fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-route-tools-v1.json) ·
+[Input cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-route-inputs-v1.json) ·
+[Upload cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-route-upload-v1.json) ·
+[Download cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-route-download-v1.json) ·
+[Notes API and tool test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-route-tools.mjs)
 
 ## Handle HTTP failures
 
@@ -570,8 +770,8 @@ storage is restored, and retrying the revision succeeds.
 Use the boundary before committing an HTTP response. Successful streams remain
 incremental. A failure that arrives after commitment ends the response under
 the stream or upgraded connection's own protocol.
-Shared HTTP failure fixture (`contracts/fixtures/http-errors-v1.json`) ·
-Process verification (`contracts/test-notes-http-errors.mjs`)
+[Shared HTTP failure fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/http-errors-v1.json) ·
+[Process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-http-errors.mjs)
 
 ## Read JSON in the browser
 
@@ -588,8 +788,8 @@ keep their original bytes. Input, nesting and expanded output are bounded.
 The HTTP fixture checks the readable and compact responses for an owned note
 and inspects the readable production error after a failed note read.
 The page fixture also checks the wire response from a real Chromium navigation.
-HTTP verification (`contracts/test-notes-http-errors.mjs`) ·
-Browser verification (`contracts/test-notes-page.mjs`)
+[HTTP verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-http-errors.mjs) ·
+[Browser verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-page.mjs)
 
 ## Render a private note
 
@@ -613,8 +813,8 @@ disposable loopback MariaDB server in `DB3_TEST_DATABASE_URL`. The case checks
 concurrent reads with two accounts, fresh content after an edit, session revocation,
 and a 404 after deletion. Add `--browser` to check the same page in Chromium with
 JavaScript disabled and through the Vite development proxy for TypeScript.
-Shared rendered pages fixture (`contracts/fixtures/notes-rendered-pages-v1.json`) ·
-Process and browser verification (`contracts/test-notes-page.mjs`)
+[Shared rendered pages fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-rendered-pages-v1.json) ·
+[Process and browser verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-page.mjs)
 
 ## Render a public guide
 
@@ -634,8 +834,8 @@ The shared head fixture checks typed attributes, allowed links, same-origin
 scripts, escaping and lossless structured data. The Notes process fixture also
 checks forged host headers, concurrent reads and navigation with JavaScript
 disabled. Run it with disposable MariaDB as described for the private note.
-Shared head fixture (`contracts/fixtures/document-head-v1.json`) ·
-Process and browser verification (`contracts/test-notes-page.mjs`)
+[Shared head fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/document-head-v1.json) ·
+[Process and browser verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-page.mjs)
 
 ## Load assets from a build manifest
 
@@ -658,8 +858,8 @@ The build command `npm run build:notes-guide --workspace db3-starter` updates
 the TypeScript bundle. `node contracts/sync-notes-guide.mjs ../go ../rust`
 copies the built bytes into the native source checkouts. `--check` validates
 the three copies. Native builds embed those bytes with their usual toolchains.
-Shared manifest fixture (`contracts/fixtures/vite-ssr-assets-v1.json`) ·
-Process and browser verification (`contracts/test-notes-page.mjs`)
+[Shared manifest fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/vite-ssr-assets-v1.json) ·
+[Process and browser verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-page.mjs)
 
 ## Develop with live browser assets
 
@@ -696,8 +896,8 @@ same run closes each development host while the browser is still connected.
 Use `--native-reload` to edit the native Notes source, verify that a compile
 error leaves its app socket connected, and confirm replacement and rollback
 against the same signed-in account and saved note.
-Process verification (`contracts/test-notes-vite-development.mjs`) ·
-Build ordering case (`contracts/tests/native-development-web.test.mjs`) ·
+[Process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-vite-development.mjs) ·
+[Build ordering case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/tests/native-development-web.test.mjs) ·
 [Vite backend integration](https://v8.vite.dev/guide/backend-integration)
 
 ## Application logging
@@ -743,7 +943,7 @@ request capture enabled. In development it excludes the complete memo
 exchange, which includes the saved text in the response. Ordinary body
 capture is checked in both environments.
 
-Shared Notes test (`contracts/test-notes-logging.mjs`) · TypeScript guide (`apps/starter/README.md#configure-application-logs`) · Go guide (`../go/README.md#configure-application-logs`) · Rust guide (`../rust/docs/EDITION.md#configure-application-logs`)
+[Shared Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-logging.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#configure-application-logs) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#configure-application-logs) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#configure-application-logs)
 
 ## Application readiness
 
@@ -762,7 +962,7 @@ protected environments. The status and `no-store` header remain available to
 probes. Go Notes also serves the `{"ok":true}` response used by existing
 `/healthz` probes.
 
-Notes process fixture (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#check-application-readiness`) · Go guide (`../go/README.md#check-application-readiness`) · Rust guide (`../rust/docs/EDITION.md#check-application-readiness`)
+[Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#check-application-readiness) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#check-application-readiness) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#check-application-readiness)
 
 ## Inspect a database queue
 
@@ -774,7 +974,7 @@ Older attempts and failures can have an unknown time.
 
 Run the Notes notification fixture with `--cloud` and `DB3_CLOUD_CHECKOUT`
 to verify Cloud readback during a simulated provider call and after replay.
-Shared test (`contracts/test-notes-notifications.mjs`)
+[Shared test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs)
 
 ## Inspect reverse proxy routes
 
@@ -793,10 +993,10 @@ Use `upstreamRole` in TypeScript, `network.UpstreamRole` in Go and
 The `notes:proxy-routes` command reads the snapshot from standard input and
 prints JSON with `routes` and `roles`. The fixture also passes the same release
 config through Cloud's process inventory function and verifies its route map.
-Fixture (`contracts/fixtures/notes-proxy-routes-v1.json`) ·
-TypeScript guide (`apps/starter/README.md#inspect-reverse-proxy-routes`) ·
-Go guide (`../go/README.md#inspect-reverse-proxy-routes`) ·
-Rust guide (`../rust/docs/EDITION.md#inspect-reverse-proxy-routes`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-proxy-routes-v1.json) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#inspect-reverse-proxy-routes) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#inspect-reverse-proxy-routes) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#inspect-reverse-proxy-routes)
 
 ## Cloud release roles
 
@@ -822,7 +1022,7 @@ roles through the 0.1.2 timestamp migration, writes through both web releases,
 and restarts both 0.1.1 roles against the 0.1.2 schema. The older binary can read
 notes saved by either release. The fixture uses loopback settings for that older
 binary. The authored SQL reversal is checked separately against disposable MariaDB.
-Release fixture (`contracts/test-notes-release.mjs`)
+[Release fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-release.mjs)
 
 The Go and Rust image cases accept Linux ARM64 and AMD64 builds. They use the
 same disposable Docker network, registered owner, workflow receipt and storage
@@ -862,7 +1062,7 @@ rollback rehearsal to `--images`. To test a single image, run
 node contracts/test-notes-image.mjs /path/to/db3.ai ../go db3-go-notes-test default db3-go-notes-previous
 ```
 
-Linux image fixture (`contracts/test-notes-image.mjs`)
+[Linux image fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-image.mjs)
 
 ### Expand a schema before replacing the runtime
 
@@ -886,7 +1086,7 @@ note, the new web reads it, and the previous worker handles a summary queued
 by the new build. The worker also completes the installed package's own
 versioned job through direct dispatch and a manual schedule. The previous
 web then restarts on the expanded database.
-Packaged Notes rollout (`contracts/test-native-feature-packages.mjs`) · Migration fixture (`contracts/fixtures/migration-upgrade-v1.json`) · TypeScript guide (`apps/starter/README.md#expand-a-schema-before-replacing-the-runtime`) · Go guide (`../go/README.md#expand-a-schema-before-replacing-the-runtime`) · Rust guide (`../rust/docs/EDITION.md#expand-a-schema-before-replacing-the-runtime`)
+[Packaged Notes rollout](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-feature-packages.mjs) · [Migration fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/migration-upgrade-v1.json) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#expand-a-schema-before-replacing-the-runtime) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#expand-a-schema-before-replacing-the-runtime) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#expand-a-schema-before-replacing-the-runtime)
 
 ### Dock project profile
 
@@ -915,7 +1115,7 @@ Dock imports all three projects, starts the TypeScript dev script and native
 roles, checks readiness and stops the processes. The fixture streams and
 resumes an agent through Dock and reads its MariaDB history. Closing a native
 response cancels the provider request and releases the conversation writer.
-Dock fixture (`contracts/notes-dock-fixture.mjs`) · Source and package gate (`contracts/test-notes-agent-run.mjs`)
+[Dock fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/notes-dock-fixture.mjs) · [Source and package gate](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-agent-run.mjs)
 
 ### Studio development profile
 
@@ -933,7 +1133,7 @@ outputs stay out of source snapshots when they contain no tracked files.
 The fixture edits the preview in each edition and verifies the saved note and
 source export. The native check rebuilds from the edited source and keeps the
 working preview available if a later build fails.
-Notes development fixture (`contracts/test-notes-studio.mjs`)
+[Notes development fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-studio.mjs)
 
 ### Configure coding tools
 
@@ -948,7 +1148,7 @@ stays outside the managed block. Ambiguous markers fail validation before
 writing. The packaged native starters include a readable copy of their
 framework guide under `framework-preview/`. The shared package case checks
 each starter's preinstalled `AGENTS.md` against its own command.
-Shared verification (`contracts/test-agent-instruction-scaffold.mjs`)
+[Shared verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-agent-instruction-scaffold.mjs)
 
 ### List a release's agents
 
@@ -959,7 +1159,7 @@ catalogue describes the code-based `NoteAssistant` and the `files+code`
 agent `note-review`. Only the excerpt word-count tool is selectable independently.
 The Note Review entry includes the source file revision, `instructions: null`
 for its computed prompt and the list of fields controlled by code.
-Agent catalogue case (`contracts/fixtures/notes-agent-catalog-v1.json`)
+[Agent catalogue case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-agent-catalog-v1.json)
 
 ## Select a cache store
 
@@ -973,7 +1173,7 @@ is absent, existing Redis settings still select the shared store. The shared
 tests verify named selection, isolated namespaces and JSON writes and
 factory results larger than 64 KiB. Go accepts an explicit value byte limit
 through `MaxValueBytes`.
-Memory cases (`contracts/fixtures/cache-memory-v1.json`) · Redis cases (`contracts/fixtures/cache-redis-v1.json`) · Value size case (`contracts/fixtures/cache-value-sizes-v1.json`)
+[Memory cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-memory-v1.json) · [Redis cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-redis-v1.json) · [Value size case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-value-sizes-v1.json)
 
 ### Share memory cache values
 
@@ -983,7 +1183,7 @@ handle. Replacement, expiry and eviction detach the key from earlier
 handles. Go and Rust use synchronized handle APIs alongside snapshot methods.
 In Notes, `DB3_NOTES_CACHE_CLONE=false` selects shared values with the memory
 store. Each process retains its own cache.
-Ownership cases (`contracts/fixtures/cache-value-ownership-v1.json`) · Notes process test (`contracts/test-notes-cache-ownership.mjs`)
+[Ownership cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-value-ownership-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-cache-ownership.mjs)
 
 ### Derive cache lifetimes from values
 
@@ -998,7 +1198,7 @@ Notes uses five seconds for an empty count and thirty seconds for a populated
 count. Populated counts can refresh in the last two seconds. All three
 editions use the same fixture on memory and Redis. The Notes outage test
 checks both lifetimes on the running Redis store after reconnect.
-Shared cases (`contracts/fixtures/cache-value-policy-v1.json`) · Notes process test (`contracts/test-notes-cache-outage.mjs`)
+[Shared cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-value-policy-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-cache-outage.mjs)
 
 ### Invalidate a cache key
 
@@ -1022,9 +1222,9 @@ The trusted console uses `app().cache.forget(key)`
 in TypeScript and `app().call('cache:forget', key)` in Go and Rust. Select the
 same Redis store as the web role when invalidating a shared projection.
 
-Invalidation cases (`contracts/fixtures/cache-invalidation-v1.json`) ·
-Redis refusal cases (`contracts/fixtures/cache-redis-failures-v1.json`) ·
-Notes process test (`contracts/test-notes-cache-outage.mjs`)
+[Invalidation cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-invalidation-v1.json) ·
+[Redis refusal cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-redis-failures-v1.json) ·
+[Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-cache-outage.mjs)
 
 ### Use portable cache keys
 
@@ -1040,8 +1240,8 @@ selected store and preserve its failure policy. Earlier spellings folded
 by Unicode trim share one stored key. Use trusted application metadata to
 identify a retained key, or clear the owned namespace and refill it.
 
-Key cases (`contracts/fixtures/cache-keys-v1.json`) · Source and package runner (`contracts/test-portable-cache-keys.mjs`) ·
-Notes console test (`contracts/test-notes-cache-outage.mjs`)
+[Key cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-keys-v1.json) · [Source and package runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-portable-cache-keys.mjs) ·
+[Notes console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-cache-outage.mjs)
 
 ## Shared Redis cache
 
@@ -1049,7 +1249,7 @@ Two instances of the same edition and namespace see the same JSON values.
 A miss differs from JSON null. Writes respect TTL, and deleting a key makes
 the next read miss across both instances. Clearing an isolated namespace
 preserves values in a distinct namespace on the server.
-Redis cache cases (`contracts/fixtures/cache-redis-v1.json`)
+[Redis cache cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-redis-v1.json)
 
 Notes uses `DB3_NOTES_CACHE_URL` and `DB3_NOTES_CACHE_NAMESPACE` to share an
 owner-scoped `GET /api/notes/stats` projection. The reference case warms both
@@ -1057,7 +1257,7 @@ processes, creates a note on one, deletes it on the other, and checks each
 change from its peer while a second owner's count stays private. Use an
 edition-specific namespace when more than one runtime uses the same server.
 Each edition owns its Redis key and value format.
-Notes process verification (`contracts/test-notes-realtime.mjs`)
+[Notes process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs)
 
 ### Redis cache failure policies
 
@@ -1079,10 +1279,14 @@ Notes selects these policies with `DB3_NOTES_CACHE_FAILURE=bypass` or
 If an invalidation is missed, an older cache entry can live until its TTL.
 The app fixture starts during an outage, reconnects and checks the repopulated
 namespace. It also exercises strict failure over the same HTTP route.
-Shared failure vectors (`contracts/fixtures/cache-redis-failures-v1.json`) ·
-Notes outage verification (`contracts/test-notes-cache-outage.mjs`)
+[Shared failure vectors](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/cache-redis-failures-v1.json) ·
+[Notes outage verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-cache-outage.mjs)
 
 ## Shared Redis queue
+
+For 0.2.0 use the same Redis database, prefix, queue, job name and JSON
+payload contract in all three editions. The [upgrade guide](#upgrading-a-shared-redis-queue)
+covers migrations from earlier releases.
 
 Producers submit a job envelope and an optional delay. Workers
 claim one job, then renew, complete, release, defer or record a terminal
@@ -1098,8 +1302,8 @@ The fixture sends Notes preview jobs from Go through a TypeScript retry into
 Rust settlement. TypeScript and Go read the terminal failure and successful
 receipt. The suite reclaims an older TypeScript queue record and checks stream
 wakeups and lease expiry.
-Notes queue fixture (`contracts/fixtures/redis-queue-v1.json`) ·
-Shared transition source (`packages/app/src/queue/drivers/redisQueueScripts.ts`)
+[Notes queue fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/redis-queue-v1.json) ·
+[Shared transition source](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/queue/drivers/redisQueueScripts.ts)
 
 Worker pools rotate among eligible queues, keep one blocking wait per idle
 pool, renew active leases and drain admitted work on shutdown. A worker can
@@ -1142,7 +1346,7 @@ each edition. It checks authorization, an edit between acceptance and
 execution, the [WebSocket receipt notification](#push-results-from-a-separate-worker),
 and receipt access after the worker exits.
 Run the edition gate with `--durable --redis` to include this case.
-Notes HTTP fixture (`contracts/test-notes-realtime.mjs`)
+[Notes HTTP fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs)
 
 ## Field-composed records
 
@@ -1160,8 +1364,8 @@ The owned Notes routes exercise create, read, partial update and delete on
 the same application path. The Go durable field case also checks password
 state after a rejected write, omitted versus null fields, reads of older UTC
 timestamps and scoped rollback through MariaDB.
-Field values (`contracts/fixtures/field-values-v1.json`) ·
-TypeScript model guide (`packages/app/src/db/README.md`)
+[Field values](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/field-values-v1.json) ·
+[TypeScript model guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/db/README.md)
 
 ## Store flags and counts
 
@@ -1179,8 +1383,8 @@ storage values. Use JavaScript-safe integers for portable JSON numbers.
 
 The durable test generates each schema, verifies SQL defaults and reads
 every writer's rows through the public model APIs.
-Inputs and expected values (`contracts/fixtures/numeric-model-fields-v2.json`) ·
-MariaDB test (`contracts/test-numeric-model-fields.mjs`)
+[Inputs and expected values](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/numeric-model-fields-v2.json) ·
+[MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-numeric-model-fields.mjs)
 
 ## Store decimal values
 
@@ -1199,7 +1403,7 @@ and lookups between adjacent stored values.
 The shared MariaDB case covers review confidence, backup log positions and
 large measurements. It verifies each producer's schema, reciprocal reads and
 the previously saved row after an overflowing update.
-Fixture (`contracts/fixtures/numeric-model-fields-v2.json`) · Durable check (`contracts/test-numeric-model-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/numeric-model-fields-v2.json) · [Durable check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-numeric-model-fields.mjs)
 
 ## Generate numeric primary keys
 
@@ -1210,7 +1414,7 @@ and legacy zero keys remain readable. Callers own transaction rollback.
 
 Go and Rust retain unsigned 64-bit IDs. TypeScript requires safe integers.
 An out-of-range result signals an acknowledged insert and prevents replay.
-Fixture (`contracts/fixtures/generated-numeric-ids-v1.json`) · Durable check (`contracts/test-numeric-model-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/generated-numeric-ids-v1.json) · [Durable check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-numeric-model-fields.mjs)
 
 ## Declare choice fields
 
@@ -1228,7 +1432,7 @@ current field rules after a write bound changes.
 New records and legacy SQL NULLs use the configured default. Literal defaults
 also appear in the schema. A default factory supplies application values.
 SQL predicates compare stored tokens. Model reads compute the fallback.
-Shared fixture (`contracts/fixtures/choice-fields-v1.json`) · MariaDB test (`contracts/test-choice-fields.mjs`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/choice-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-choice-fields.mjs)
 
 ## Store UUID text
 
@@ -1245,7 +1449,7 @@ conversion and let callers look up previously stored values such as version
 
 The shared Notes fixture exercises these rules on MariaDB with mapped
 workspace keys and a stored relation.
-Fixture (`contracts/fixtures/uuid-fields-v1.json`) · MariaDB test (`contracts/test-uuid-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/uuid-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-uuid-fields.mjs)
 
 ## Store structured JSON
 
@@ -1260,7 +1464,7 @@ and duplicate keys take the last value. Pass ordered text to choose key
 order across languages. MariaDB compares serialized text using column
 collation. Stored spacing and key order affect matches. Notes verifies
 decoded maps, reloaded values, older rows and reports larger than `TEXT`.
-Fixture (`contracts/fixtures/json-fields-v1.json`) · MariaDB test (`contracts/test-json-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/json-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-json-fields.mjs)
 
 ## Normalize string lists
 
@@ -1276,7 +1480,7 @@ rejects the write. Request validation checks the array's original item count
 before model conversion. Field-aware lookups can match an older list above
 the write limit. A null lookup value matches an empty JSON array. Use the
 explicit SQL null predicate for database NULLs.
-Fixture (`contracts/fixtures/list-fields-v1.json`) · MariaDB test (`contracts/test-list-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/list-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-list-fields.mjs)
 
 ## Store review URLs
 
@@ -1298,7 +1502,7 @@ defaults are literal values used on new records or SQL NULL. Field-aware
 predicates canonicalize their operands without applying the write limit.
 Use `whereNull` or `where_null` to find stored SQL NULL, even when a record
 displays a fallback URL.
-Fixture (`contracts/fixtures/url-fields-v1.json`) · MariaDB test (`contracts/test-url-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/url-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-url-fields.mjs)
 
 ## Store titles and long text
 
@@ -1320,7 +1524,7 @@ SQL NULL receive their configured application default. A literal VARCHAR
 default also belongs to the schema. A factory, or either default form on a
 long-text field, supplies application values only. An empty model value can
 display its fallback while its database column is still NULL or empty text.
-Fixture (`contracts/fixtures/text-fields-v1.json`) · MariaDB test (`contracts/test-text-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/text-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-text-fields.mjs)
 
 ## Store review contact emails
 
@@ -1337,7 +1541,7 @@ Reads preserve stored spelling, including imported addresses and surrounding
 whitespace. Literal defaults also preserve their spelling in the application
 and database. A factory supplies an application default. A lookup applies the
 field's input conversion and compares through the database column's collation.
-Fixture (`contracts/fixtures/email-fields-v1.json`) · MariaDB test (`contracts/test-email-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/email-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-email-fields.mjs)
 
 ## Generate ULID model keys
 
@@ -1351,7 +1555,7 @@ Assignments and lookups trim and uppercase by default. Configure both when
 you need exact matching for imported identifiers. Reads preserve stored case,
 and record updates target that stored key. Request validation accepts either
 ASCII case and checks the submitted text before model conversion.
-Fixture (`contracts/fixtures/ulid-fields-v1.json`) · MariaDB test (`contracts/test-ulid-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/ulid-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-ulid-fields.mjs)
 
 ## Store UTC timestamps
 
@@ -1375,8 +1579,8 @@ retains `createdAt` and sets `updatedAt`. MariaDB stores milliseconds, so create
 import, patch and read responses expose the same UTC values for each saved
 state. The TypeScript starter widens both columns and preserves older rows,
 including notes whose `updatedAt` was null.
-Fixture (`contracts/fixtures/timestamp-fields-v1.json`) · MariaDB test (`contracts/test-timestamp-fields.mjs`)
-Notes writes (`contracts/test-notes-request-validation.mjs`) · Notes imports (`contracts/test-notes-link-import.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/timestamp-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-timestamp-fields.mjs)
+[Notes writes](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-request-validation.mjs) · [Notes imports](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-link-import.mjs)
 
 ## Validate record updates
 
@@ -1391,7 +1595,104 @@ the field errors to repair that value before saving. A bulk patch validates
 its supplied fields and can update an independent property without loading
 the rest of the row. Failed validation leaves stored values intact and
 keeps pending record edits available for correction.
-Fixture (`contracts/fixtures/validation-fields-v1.json`) · MariaDB test (`contracts/test-validation-fields.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/validation-fields-v1.json) · [MariaDB test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-validation-fields.mjs)
+
+## Record relations and trash
+
+### Link related records
+
+An ordinary link persists and projects its target's primary ID. Loading that
+reference leaves the ID projection in place. Explicit expansion fetches a
+batch of referenced rows and projects the target's public fields. Repeated
+identities share the batch result. A null reference or an unavailable target
+expands to null. A trashed target keeps its persisted link until the database
+foreign-key action runs on permanent deletion.
+
+Assignment and lookup accept an ID or a record-shaped value with the target's
+logical key, such as `{ reviewerKey: id }`. The target field converts the key.
+The object supplies an ID for an explicit lookup. Set the link column separately
+from the target key's physical column. Use a nullable link for `SET NULL`.
+The case verifies that a key update cascades, a required reference restricts
+deletion, and an optional reference clears when its target is deleted.
+Cloud publishes each physical link and its target table.
+[Relationship fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/link-fields-v1.json) · [MariaDB suite](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-link-fields.mjs)
+
+### Trash and restore records
+
+Opt in with a nullable timestamp marker. The default scope exposes live
+rows. The two explicit scopes add trashed rows or select them alone.
+Trashing a record updates the marker and automatic modification timestamps.
+Restoring clears the marker. Pending edits stay in the record until the next
+save. Bulk writes honor explicit owner predicates. Restore selects matching
+trashed rows even from an ordinary live-row query. Permanent deletion uses
+the requested visibility scope.
+
+The three editions read the same fixtures and exercise actual MariaDB rows,
+link projections and foreign-key constraints. Go also checks stale owner
+predicates and that a batched relation stays on its original transaction.
+[Versioned record lifecycle cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/record-lifecycle-v1.json)
+
+### Page and filter records
+
+The scoped Notes list accepts `from` and `before` as UTC calendar days.
+The lower bound is inclusive and the upper bound is exclusive. Notes sort
+by creation time descending, then by ID descending. Use a `limit` from 0
+to 100 and a nonnegative `offset`. Requests with list options return
+`notes` and the filtered `total`. The ordinary list returns its first 100
+notes in the same order.
+
+```http
+GET /api/notes?from=2026-11-09&before=2026-11-11&limit=20&offset=20
+```
+
+Queries resolve logical fields, bind comparisons and distinguish SQL null
+from an ordinary value. Count all matching rows or the non-null values of
+one field. The count preserves the filters and ignores the page window.
+[Notes paging fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-page-v1.json) ·
+[Record query fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/record-lifecycle-v1.json)
+
+### Patch matching records
+
+A query patch validates trusted logical field assignments and prepares their
+stored values before running one scoped update. It uses the query's
+connection, deletion scope, order and limit. Automatic update timestamps
+also apply to an empty patch. Unknown keys are ignored.
+
+Use the old value in the predicate to let a single competing change win.
+The Notes console exposes the same query in all editions.
+
+```js
+await Note.query().where({ owner, id, title: expected }).patch({ title: result })
+```
+
+The return value is the count reported by the driver. Set Go's
+`clientFoundRows=true` to count matches whose values stayed the same.
+The shared tests verify concurrent writers, validation, owner scope,
+limited updates and rollback on the caller's connection.
+[Notes fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-bulk-patch-v1.json) ·
+[Lifecycle fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/record-lifecycle-v1.json)
+
+## Plan and apply migrations
+
+The shared case installs the first Notes table and saves a note. The next
+release adds a nullable editor note. The original row keeps its title and
+starts with a null annotation. A writer using the old columns can still add
+another note. Reapplying the release adds no schema work. The authored down
+operation removes the new column and retains both original records. The
+same expansion can then run again.
+
+All three editions check the older release's schema after expansion. The
+native app managers also accept code-only releases with the same schema and
+work declarations. Their cases restart an older runtime, preserve its queued
+work and refuse mismatched declarations, incompatible queued work and
+unverified expansion results. All three run their own migration manager
+against real MariaDB with the same authored SQL and fixture values.
+[Migration upgrade fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/migration-upgrade-v1.json)
+
+Go's Notes launcher runs its service and application migrations under one
+database lock. Its checks reject changed fingerprints, pending schema and
+manual schema drift. Go acceptance also tests contract preflight, concurrent
+installers, interrupted execution and checksum-bound repair.
 
 ## Generate migrations from models
 
@@ -1401,7 +1702,7 @@ default. Apply the generated asset to an existing record. The old model can
 still write a row, both titles remain intact and the database supplies the
 same literal default. A new required field without a default blocks
 generation before the database changes.
-Schema generation fixture (`contracts/fixtures/schema-generation-v1.json`)
+[Schema generation fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/schema-generation-v1.json)
 
 Start with the current code-owned Notes model. Run `db:make-migration NAME`
 to freeze the SQL and the schema it produces. TypeScript writes a Knex
@@ -1425,7 +1726,7 @@ change. A later `--drop-retired` generation removes storage recorded by
 that retirement. Applying both to an existing database in one run is refused.
 Run `data.notes-model-migrations.v1` in `check-data.mjs` to exercise both
 releases from source and fresh packages.
-Shared Notes release test (`contracts/test-notes-model-migrations.mjs`)
+[Shared Notes release test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-model-migrations.mjs)
 
 ### Generate a feature app migration
 
@@ -1450,7 +1751,7 @@ embed the reviewed feature assets in a release and reinstall it against the
 same ledger after the editable source directory has been removed.
 Run `data.notes-feature-migrations.v1` in `check-data.mjs` to verify the
 feature's generation and installation independently of the host's history.
-Shared fixture (`contracts/fixtures/app-model-migration-v1.json`) · Notes verification (`contracts/test-notes-app-migrations.mjs`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/app-model-migration-v1.json) · [Notes verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-app-migrations.mjs)
 
 ## Configure a database connection
 
@@ -1465,8 +1766,8 @@ initial connections at startup and uses `database/sql` for idle reuse. Each
 physical session uses UTC for SQL expressions, even when the server or URL
 specifies another timezone. When all connections are checked out, the next
 checkout waits for a slot.
-Connection fixture (`contracts/fixtures/database-connection-v1.json`) ·
-Session check (`contracts/test-database-pool.mjs`) ·
+[Connection fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/database-connection-v1.json) ·
+[Session check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-database-pool.mjs) ·
 [MySQL driver settings](https://pkg.go.dev/github.com/go-sql-driver/mysql@v1.11.0)
 
 The gate checks public connection settings and SQL sessions, then starts Notes
@@ -1523,7 +1824,7 @@ node contracts/check-compatibility.mjs . ../go ../rust \
 
 The standalone `--mysql` storage test accepts `DB3_TEST_MYSQL_SOCKET` for an
 administrative login by socket.
-Dialect fixture (`contracts/fixtures/vector-dialects-v2.json`) · Storage check (`contracts/test-vector-storage.mjs`)
+[Dialect fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/vector-dialects-v2.json) · [Storage check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-vector-storage.mjs)
 
 ## Design tables from files
 
@@ -1570,10 +1871,10 @@ and applies the artifact through the app's normal migration role. Physical
 changes also update `db3/table-migrations/head`, so Git can flag divergent
 schema histories during publication.
 
-Shared source and row fixture (`contracts/fixtures/table-design-v1.json`) ·
-Native Notes planner test (`contracts/test-native-table-design-plans.mjs`) ·
-Notes release test (`contracts/test-native-table-design-release.mjs`) ·
-Cloud branch and native release test (`contracts/test-cloud-native-table-design.mjs`)
+[Shared source and row fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/table-design-v1.json) ·
+[Native Notes planner test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-table-design-plans.mjs) ·
+[Notes release test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-native-table-design-release.mjs) ·
+[Cloud branch and native release test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-cloud-native-table-design.mjs)
 
 Run `data.table-design-files.v1` and `data.notes-table-design-release.v1`
 in `check-data.mjs`. The first checks invalid designs, canonical revisions,
@@ -1603,8 +1904,8 @@ reader. Cloud links to the note by title, guards the model's settings
 against edits, and retains an unrelated UI-owned definition after a repeat
 migration.
 
-Descriptor fixture (`contracts/fixtures/field-settings-v1.json`) ·
-Notes and Cloud test (`contracts/test-notes-field-settings.mjs`)
+[Descriptor fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/field-settings-v1.json) ·
+[Notes and Cloud test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-field-settings.mjs)
 
 ## Inspect live database schema
 
@@ -1639,8 +1940,8 @@ queries leave application rows and schema untouched.
 
 Run `data.live-schema-inspection.v1` in `check-data.mjs` to compare the
 reports and the unchanged catalog and sample rows for all eleven scenarios.
-Shared snapshot and cases (`contracts/fixtures/schema-inspection-v1.json`) ·
-Notes test (`contracts/test-notes-schema-inspection.mjs`)
+[Shared snapshot and cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/schema-inspection-v1.json) ·
+[Notes test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-schema-inspection.mjs)
 
 ## Adopt an existing schema
 
@@ -1659,7 +1960,7 @@ together. Later authored migrations keep their ordinary reversal rules.
 The Notes case imports the installed schema without its ledger, refuses drift,
 and checks that competing commands record a single baseline. The saved note
 and its session survive process replacement.
-Shared Notes adoption test (`contracts/test-notes-migration-baseline.mjs`)
+[Shared Notes adoption test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-migration-baseline.mjs)
 
 ## Monitor database queries
 
@@ -1684,7 +1985,7 @@ most recent events without requiring the HTTP receiver.
 The shared Notes test uses real MariaDB and an owned loopback event receiver.
 It verifies slow successes, slow failures, operation attribution, and the
 binding opt-in through authenticated Notes writes.
-Shared Notes query monitor test (`contracts/test-notes-query-monitor.mjs`)
+[Shared Notes query monitor test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-query-monitor.mjs)
 
 ## Project joined rows
 
@@ -1699,8 +2000,8 @@ It picks the highest-id ready attachment in the note's private library.
 Empty joins use null for both attachment fields. An absent or unowned note
 returns 404 to a signed-in requester.
 
-Portable projection cases (`contracts/fixtures/projections-v1.json`) ·
-Shared Notes overview test (`contracts/test-notes-projections.mjs`)
+[Portable projection cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/projections-v1.json) ·
+[Shared Notes overview test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-projections.mjs)
 
 ## Explore the app in the console
 
@@ -1725,7 +2026,7 @@ The native process owns the database, field validation and writes. An app
 can register extra functions for `app().call(name, data)`, such as
 `await app().call('apps:list')` in native Notes. Schema check details beyond
 `matches` and `compatible` follow each edition's migration service.
-Shared console test (`contracts/test-notes-script-console.mjs`)
+[Shared console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-script-console.mjs)
 
 ## Serialize durable work
 
@@ -1767,14 +2068,14 @@ failed jobs, including when the nesting exceeds the Redis decoder's limit.
 The worker processes the next valid job. Notes scopes receipts to the owner
 and keeps private field paths in the serializer. A disposable MariaDB view
 checks bounded concurrency and deduplication.
-Shared wire cases (`contracts/fixtures/serialization-v1.json`) ·
-Diagnostic cases (`contracts/fixtures/serialization-diagnostics-v1.json`) ·
-Number cases (`contracts/fixtures/serialization-numbers-v1.json`) ·
-Overflow cases (`contracts/fixtures/serialization-overflow-v1.json`) ·
-Depth cases (`contracts/fixtures/serialization-depth-v1.json`) ·
-Lookup cases (`contracts/fixtures/serialization-lookups-v1.json`) ·
-Wire conformance case (`contracts/test-serialization-wire.mjs`) ·
-Notes preview process case (`contracts/test-notes-serialized-preview.mjs`)
+[Shared wire cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-v1.json) ·
+[Diagnostic cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-diagnostics-v1.json) ·
+[Number cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-numbers-v1.json) ·
+[Overflow cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-overflow-v1.json) ·
+[Depth cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-depth-v1.json) ·
+[Lookup cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/serialization-lookups-v1.json) ·
+[Wire conformance case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-serialization-wire.mjs) ·
+[Notes preview process case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-serialized-preview.mjs)
 
 ## Application events
 
@@ -1790,7 +2091,7 @@ only the owning account's authorized WebSocket views. The shared Notes
 fixture checks that the owner can read the committed note as soon as the
 invalidation arrives.
 
-Notes process fixture (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#publish-a-committed-application-event`) · Go guide (`../go/README.md#publish-a-committed-application-event`) · Rust guide (`../rust/docs/EDITION.md#publish-a-committed-application-event`)
+[Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#publish-a-committed-application-event) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#publish-a-committed-application-event) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#publish-a-committed-application-event)
 
 ## Notes realtime
 
@@ -1844,7 +2145,7 @@ The Notes runner verifies paced subscriptions, renewed authorization and
 private updates through real sockets. Its `--browser` mode also checks
 that the rooms page loads the module and uses it for chat, drawing and
 studio admission.
-Shared Notes realtime test (`contracts/test-notes-realtime.mjs`)
+[Shared Notes realtime test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs)
 
 ### Bound WebSocket resources
 
@@ -1875,7 +2176,7 @@ smaller than the per-frame limit.
 Too many pending send checks close with `1013`. At shutdown the service
 withdraws admission, cancels actions, sends `1001` and bounds transport cleanup.
 
-Notes conformance case (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#bound-websocket-resources`) · Go guide (`../go/README.md#bound-websocket-resources`) · Rust guide (`../rust/docs/EDITION.md#bound-websocket-resources`)
+[Notes conformance case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#bound-websocket-resources) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#bound-websocket-resources) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#bound-websocket-resources)
 
 ### Watch local session presence
 
@@ -1901,7 +2202,7 @@ launchers with external providers disabled or simulated.
 node contracts/test-notes-realtime.mjs ../go ../rust
 ```
 
-Two-account Notes fixture (`contracts/fixtures/notes-realtime-v1.json`)
+[Two-account Notes fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-realtime-v1.json)
 
 ### Collaborate in a room
 
@@ -1944,7 +2245,7 @@ node contracts/test-notes-realtime.mjs ../go ../rust --browser
 Use disposable MariaDB as above. The fixture exercises admission, room
 isolation, server attribution, departure and history after process replacement.
 The optional Chromium check sends chat, draws a stroke and joins the studio
-through the bundled Notes page. Versioned room fixture (`contracts/fixtures/notes-rooms-v1.json`)
+through the bundled Notes page. [Versioned room fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-rooms-v1.json)
 
 ### Push results from a separate worker
 
@@ -1991,7 +2292,7 @@ test injects one failed attempt for a preview submitted through the HTTP API.
 It replays from the console, checks the original retains its failed status and
 receives the replacement preview from the real worker on the owner's channel.
 
-Shared Redis fixture (`contracts/fixtures/redis-queue-v1.json`) · Notes process test (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#replay-a-redis-queue-failure`) · Go guide (`../go/README.md#replay-a-redis-queue-failure`) · Rust guide (`../rust/docs/EDITION.md#replay-a-redis-queue-failure`)
+[Shared Redis fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/redis-queue-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#replay-a-redis-queue-failure) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#replay-a-redis-queue-failure) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#replay-a-redis-queue-failure)
 
 ### Run a queue worker from the console
 
@@ -2015,7 +2316,7 @@ an empty wildcard check through the alias, and runs the `previews` and
 the owner's channel. Each edition also refuses conflicting selection before
 opening the worker runtime.
 
-Notes process test (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#run-a-queue-worker-from-the-console`) · Go guide (`../go/README.md#run-a-queue-worker-from-the-console`) · Rust guide (`../rust/docs/EDITION.md#run-a-queue-worker-from-the-console`)
+[Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#run-a-queue-worker-from-the-console) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#run-a-queue-worker-from-the-console) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#run-a-queue-worker-from-the-console)
 
 ### Run a MariaDB worker from the console
 
@@ -2033,7 +2334,7 @@ output. The native cases restart the private relay, recover an accepted job and
 deliver a delayed one through stored deadlines. The Rust relay also checks
 origin and credential restrictions.
 
-Notes process test (`contracts/test-notes-scheduler.mjs`) · TypeScript guide (`apps/starter/README.md#run-a-mariadb-worker-from-the-console`) · Go guide (`../go/README.md#run-a-mariadb-worker-from-the-console`) · Rust guide (`../rust/docs/EDITION.md#run-a-mariadb-worker-from-the-console`)
+[Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#run-a-mariadb-worker-from-the-console) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#run-a-mariadb-worker-from-the-console) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#run-a-mariadb-worker-from-the-console)
 
 ### Recover from a database outage
 
@@ -2047,7 +2348,7 @@ Run the scheduler fixture with `--database-outage` on a disposable MariaDB.
 Each combined Notes process completes one job, returns HTTP 503 during the
 interruption, then completes the delayed job and returns HTTP 200. Both jobs
 have one recorded claim.
-Recovery fixture (`contracts/fixtures/queue-connection-recovery-v1.json`) · Notes process test (`contracts/test-notes-scheduler.mjs`)
+[Recovery fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/queue-connection-recovery-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs)
 
 ### Configure a worker pool
 
@@ -2112,7 +2413,7 @@ Notes fixtures check pool capacity, one-shot admission, naming and shutdown.
 They check the flag override with database claim timestamps and the environment
 setting with committed previews across Redis batch boundaries.
 
-MariaDB process test (`contracts/test-notes-scheduler.mjs`) · Shutdown and retention test (`contracts/test-notes-job-run-retention.mjs`) · Redis process test (`contracts/test-notes-realtime.mjs`) · TypeScript guide (`apps/starter/README.md#configure-a-worker-pool`) · Go guide (`../go/README.md#configure-a-worker-pool`) · Rust guide (`../rust/docs/EDITION.md#configure-a-worker-pool`)
+[MariaDB process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs) · [Shutdown and retention test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-job-run-retention.mjs) · [Redis process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-realtime.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#configure-a-worker-pool) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#configure-a-worker-pool) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#configure-a-worker-pool)
 
 ### Run combined or separate roles
 
@@ -2129,7 +2430,7 @@ The process fixture checks HTTP while two deliveries occupy the combined
 process's slots. On shutdown, the listener closes and both admitted jobs
 drain. Dedicated web, scheduler and worker commands reuse the saved state.
 
-Process fixture (`contracts/test-notes-job-run-retention.mjs`) · TypeScript guide (`apps/starter/README.md#run-combined-or-separate-roles`) · Go guide (`../go/README.md#run-combined-or-separate-roles`) · Rust guide (`../rust/docs/EDITION.md#run-combined-or-separate-roles`)
+[Process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-job-run-retention.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#run-combined-or-separate-roles) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#run-combined-or-separate-roles) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#run-combined-or-separate-roles)
 
 ### Connect a machine client
 
@@ -2181,7 +2482,7 @@ becomes ready, after `inbox.changed`, and on reconnection. The event signals
 a committed change and carries no message body. The shared realtime fixture
 checks recipient isolation, duplicate acceptance, scope permissions and
 the saved state after restart.
-Inbox scenario (`contracts/verify-notes-inbox.mjs`)
+[Inbox scenario](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/verify-notes-inbox.mjs)
 
 ### Deliver while a notice is unread
 
@@ -2221,7 +2522,7 @@ node contracts/test-notes-notifications.mjs ../go ../rust --combined-shutdown
 ```
 
 Use `DB3_TEST_DATABASE_URL` for the disposable MariaDB login.
-Notes notification fixture (`contracts/test-notes-notifications.mjs`)
+[Notes notification fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs)
 
 ### Send a Web Push notification
 
@@ -2273,7 +2574,7 @@ Set `DB3_TEST_DSN` and `DB3_TEST_DATABASE_URL` to the disposable server.
 node contracts/test-web-push.mjs ../go ../rust
 ```
 
-Versioned Web Push fixture (`contracts/fixtures/web-push-v1.json`)
+[Versioned Web Push fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/web-push-v1.json)
 
 Run the Notes process case with disposable `DB3_TEST_DATABASE_URL`. Add
 `--browser` to exercise the shared settings page and real service-worker
@@ -2340,7 +2641,7 @@ ten seconds and Notes accepts `INTERCOM_TIMEOUT_MS` from 1 to 30000. The
 operator receives `status: "accepted"` and the mode, with `id` for an accepted
 direct message. Intercom manages subsequent message display. The caller owns
 retry policy. HTTP refusals expose the operation and status.
-Notes Intercom fixture (`contracts/test-notes-intercom.mjs`)
+[Notes Intercom fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-intercom.mjs)
 
 ### Configure a mail transport
 
@@ -2353,7 +2654,7 @@ Resend requires `RESEND_API_KEY`. Mailgun requires `MAILGUN_API_KEY` and
 `MAILGUN_DOMAIN`. Set `RESEND_BASE_URL` or `MAILGUN_BASE_URL` for a
 custom endpoint. Construction reads configuration only. A provider or
 file receives the message when the app submits it.
-Shared settings cases (`contracts/fixtures/mail-environment-v1.json`) · Source and package fixture (`contracts/test-mail-environment.mjs`)
+[Shared settings cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/mail-environment-v1.json) · [Source and package fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-mail-environment.mjs)
 
 ### Send transactional mail
 
@@ -2379,7 +2680,7 @@ per-notice mail identity. The shared gate checks both provider adapters,
 direct and worker delivery, refusal, redirect refusal, and stable Resend
 retry identity. Go uses multipart form fields for Mailgun. The pinned
 TypeScript and Rust adapters use URL-encoded fields.
-Shared Notes mail fixture (`contracts/test-notes-notifications.mjs`) ·
+[Shared Notes mail fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-notifications.mjs) ·
 [Resend retry contract](https://resend.com/docs/dashboard/emails/idempotency-keys) ·
 [Mailgun send API](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/messages/post-v3--domain-name--messages)
 
@@ -2407,7 +2708,7 @@ Applications choose the authorized billing owner and stable resource and receipt
 identities. Notes exercises the service from its trusted operator console.
 The versioned scenario checks separate processes, ownership, duplicate
 starts and receipts, period boundaries and rollback of a refused resize.
-Shared usage fixture (`contracts/fixtures/notes-usage-v1.json`) · Console test (`contracts/test-notes-usage.mjs`)
+[Shared usage fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-usage-v1.json) · [Console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-usage.mjs)
 
 ## Collect metered invoices
 
@@ -2442,7 +2743,7 @@ then use these four inputs in order.
 history contains one paid invoice for 16 minor units. Set
 `"complimentary": true` on a `configure` input to try a free account.
 The console uses scripted payment responses and synthetic customers.
-Shared invoice fixture (`contracts/test-notes-invoices.mjs`)
+[Shared invoice fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-invoices.mjs)
 
 ## Open Stripe billing
 
@@ -2489,7 +2790,7 @@ payment request. [Stripe idempotency](https://docs.stripe.com/api/idempotent_req
 
 The shared fixture uses a simulated `DB3_NOTES_STRIPE_API_ORIGIN` and checks
 lost responses, expired request keys, failed writes and payment outcomes.
-Shared Stripe test (`contracts/test-notes-stripe-invoicing.mjs`)
+[Shared Stripe test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-stripe-invoicing.mjs)
 
 ## Buy a credit pack with Stripe
 
@@ -2521,7 +2822,7 @@ applies the saved receipt once. A refund revokes the pack's unspent credits
 and records spent credits as debt. Future grants pay that debt first. The
 separate coupon grant remains. A dispute or fraud warning also suspends paid
 access. The same checks apply when the reversal arrives before completion.
-Shared credit pack test (`contracts/test-notes-stripe-packs.mjs`)
+[Shared credit pack test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-stripe-packs.mjs)
 
 ## Buy a pack with a saved card
 
@@ -2545,7 +2846,7 @@ survives expired provider request keys.
 changing metered account standing. A verified payment can settle either
 outcome later. Complimentary accounts grant locally. `credit-purchases`
 lists both Checkout and saved-card purchases, including reversals.
-Shared saved-card test (`contracts/test-notes-saved-card-packs.mjs`)
+[Shared saved-card test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-saved-card-packs.mjs)
 
 ## Start a billing plan
 
@@ -2586,7 +2887,7 @@ write the latest `{ "ownerId", "plan" }` notification. The web role and the
 trusted `replay-webhook` command use the same setting. The shared test blocks
 a credit write and a listener separately, then checks replay, redelivery
 and the first recurring invoice.
-Shared billing plan test (`contracts/test-notes-billing-plans.mjs`)
+[Shared billing plan test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-billing-plans.mjs)
 
 ## Check billing standing and spend
 
@@ -2618,7 +2919,7 @@ Use `notes:invoices FILE` in simulation mode. Supply the owner and an RFC
 { "action": "spend", "owner": "workspace", "at": "2027-01-02T10:00:00Z", "monthly": -4 }
 ```
 
-Shared billing policy fixture (`contracts/test-notes-billing-standing.mjs`)
+[Shared billing policy fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-billing-standing.mjs)
 
 ## Receive signed invoice events
 
@@ -2646,7 +2947,136 @@ to `notes:invoices` to replay the saved event.
 ```
 
 The fixture overrides `DB3_NOTES_STRIPE_API_ORIGIN` for local Stripe responses.
-Shared webhook test (`contracts/test-notes-billing-webhook.mjs`)
+[Shared webhook test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-billing-webhook.mjs)
+
+## Notes private attachments
+
+Sign in and create a note. Use its ID in the collection path and your current
+session cookie for every request. Set `NOTES_SESSION_COOKIE` to the name-value
+pair returned by your edition. The default upload range is 1 byte through 1 MiB with
+an exact Origin and `X-Filename`. Use `application/octet-stream` for a
+general download. Use `image/png`, `image/jpeg`, `image/webp` or `image/gif`
+for an image the Notes assistant can read. The declared image type must
+match the file signature.
+[Document uploads](#attach-a-document-to-an-ai-turn)
+Use a filename of at most 120 ASCII characters, beginning with a letter or
+digit. Subsequent characters may also include spaces, dots, underscores and
+hyphens. End the filename without a space.
+
+```sh
+curl "$NOTES_ORIGIN/api/notes/$NOTE_ID/attachments" \
+	--cookie "$NOTES_SESSION_COOKIE" \
+	--header "Origin: $NOTES_ORIGIN" \
+	--header 'Content-Type: application/octet-stream' \
+	--header 'X-Filename: Meeting notes.bin' \
+	--data-binary @meeting-notes.bin
+```
+
+| Action | Result |
+| --- | --- |
+| `POST /api/notes/{id}/attachments` | `201` with `{ attachment: { id, name, size, mimeType } }`. Reusing a filename creates a separate file. |
+| `GET /api/notes/{id}/attachments` | `200` with `{ attachments: [...] }`, up to 100 files ordered by descending file ID. |
+| `GET /api/notes/{id}/attachments/{fileId}` | `200` with the original bytes, exact length, attachment disposition, `nosniff` and `Cache-Control: private, no-store`. |
+| `DELETE /api/notes/{id}/attachments/{fileId}` | `204` after removal. Send the exact Origin. |
+| `DELETE /api/notes/{id}` while files are attached | `409`. Remove the files first. |
+
+An absent session returns `401`. A foreign Origin on a write returns `403`.
+A missing or foreign note or attachment returns `404`. Empty content or an
+invalid filename returns `400`, oversize returns `413`, and the wrong content
+type returns `415`. Image bytes with a mismatched signature return `400`.
+Notes serves the original attached bytes as a private download.
+
+An application's scoped website media and db3 Cloud's environment storage both
+check the target resource before opening streams. Notes applies the same
+pattern using a scoped library plus its own note-to-file association. SQL
+protects the note during adoption. Object storage and SQL commit separately,
+so interrupted adoption can leave an unlinked file for reconciliation.
+
+The same launcher command used for Notes realtime verifies binary transfer,
+same-name uploads, foreign access, size limits, cleanup and restart against
+isolated disks and databases.
+[Shared attachment fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-attachments-v1.json) ·
+[TypeScript](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#attach-private-files)
+
+The local attachment path uses existing stream and SQL interfaces in all
+three editions. Go uses its standard library and existing MariaDB driver.
+Rust reuses Tokio's stream adapter with its local storage profile.
+
+### Browse private media folders
+
+Each authorized library has a stable root. Nested folders retain their parent,
+root and original metadata when concurrent creators reuse a path. A placement
+links an existing file to the tree and gives duplicate names a suffix such as
+`report-2.txt`. The file ID and download bytes are independent of its display
+path. Deleting the file removes its placements and keeps its folders.
+
+In Notes, post `folderPath`, an optional `name` and optional `meta` to
+`/api/notes/:id/attachments/:fileId/placements`. Read the tree at
+`GET /api/notes/:id/attachment-tree`. An attachment can be placed only under
+the note that already owns it. The shared case checks concurrent requests,
+private downloads, restart and deletion. Native upgrade tests retain older
+files and existing placement paths.
+[Media tree cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/media-tree-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-media-tree.mjs)
+
+### Share media paths with file versions
+
+Folders, placements and versioned files share one path namespace per library.
+Writing to a placed file keeps its item ID and ancestry and creates an immutable
+revision. Its previous file remains available by revision ID. A managed upload
+chooses the next available name, including when a folder occupies the requested name.
+
+Notes returns HTTP 409 when a workspace file would replace a folder or require
+a file to be its parent. Competing writes to a file share one item ID. Retirement
+releases its path and leaves cleanup addressable by the old item ID.
+
+Go and Rust project pre-existing version heads into the tree with their original
+IDs and receipts. If legacy catalogs independently claimed overlapping paths,
+the affected library's reconciliation stops before changing any of its identities.
+[Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-media-tree.mjs)
+
+### Write a revision by stable item ID
+
+Post `{"content":"# Revised brief"}` to
+`/api/note-workspaces/{workspace}/files/{item}/versions`. Notes returns
+HTTP 201 and the new `file.version` for the same item and path. The framework
+inherits the current filename, MIME type and source label when omitted.
+Optional metadata describes the new revision.
+
+Concurrent edits retain their own immutable revisions. Publication verifies
+the item ID after streaming finishes. An item retired during the upload
+returns HTTP 404, and the staged file is removed after rollback.
+[Shared Notes case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-media-tree.mjs)
+
+### Read spreadsheet pages
+
+Use an authorized managed CSV, TSV or XLSX file and a one-based `from`
+row with a `count`. Omit `sheet` for the first workbook sheet. Named
+sheet lookups use the workbook's exact names. A page returns `sheets`,
+`sheet`, numbered `rows` with text `cells`, and `more` when a further
+row exists. A `count` of zero checks for a row at or after `from` and
+returns an empty page. CSV and TSV return an empty sheet list and a null
+sheet.
+
+Delimited files preserve blank records, quoted separators, quoted line
+breaks and trailing empty cells. XLSX preserves sparse positions,
+sheet order, stored booleans and cached formula results. Date cells
+remain Excel day numbers. The native readers bound page memory and XLSX
+archive size, stage workbooks privately, and read only the selected sheet
+and the shared strings that its page uses.
+
+The Rust API and worker profile reads CSV and TSV. Enable
+`spreadsheet-xlsx` to add workbook parsing to that profile. The default
+Notes build includes the feature.
+[Shared spreadsheet fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/spreadsheet-rows-v1.json)
+
+Verify source and installed editions with these cases. The media case reads
+saved files through the public APIs. The Notes case checks the same stored
+cell values in a separate worker, with a simulated model and scoped attachments.
+
+```sh
+node contracts/check-data.mjs ../go ../rust --case data.spreadsheet-pages.v1
+node contracts/check-ai.mjs ../go ../rust --case ai.spreadsheet-inputs.v1
+```
 
 ## S3-compatible storage
 
@@ -2682,7 +3112,7 @@ The Go core build excludes the AWS modules. Rust builds its S3 tests with
 `s3-storage` enabled. TypeScript resolves the S3 packages on first use and
 retains the package declarations for existing S3 consumers.
 
-Shared S3 fixture (`contracts/fixtures/storage-s3-v2.json`)
+[Shared S3 fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-s3-v2.json)
 
 ### Report whether an S3 object was deleted
 
@@ -2699,7 +3129,7 @@ TypeScript or `app().call('storage:delete', { disk: 'archives', path })` in
 Go and Rust. Configure `archives` as a named S3 disk. Go's `Disk.Remove`
 supports one-request cleanup when the caller only needs an error result.
 
-Shared deletion fixture (`contracts/fixtures/storage-s3-delete-v1.json`)
+[Shared deletion fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-s3-delete-v1.json)
 
 ### Write a multipart S3 object
 
@@ -2719,7 +3149,7 @@ checks that the previously published object remains readable and the
 fixture holds zero pending multipart parts.
 [CompleteMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CompleteMultipartUpload.html) ·
 [AbortMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html) ·
-Versioned multipart fixture (`contracts/fixtures/storage-s3-multipart-v1.json`)
+[Versioned multipart fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-s3-multipart-v1.json)
 
 ```sh
 node --import tsx contracts/test-storage-s3.mjs ../go ../rust
@@ -2773,7 +3203,7 @@ before opening drivers. Native `DiskNames()` and `disk_names()` list bound
 instances. Notes uses its selected write disk as the default and retains the
 separate `local` name for existing files.
 
-Shared inventory cases (`contracts/fixtures/storage-inventory-v1.json`) · Source, Notes and package runner (`contracts/test-storage-inventory.mjs`)
+[Shared inventory cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-inventory-v1.json) · [Source, Notes and package runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-inventory.mjs)
 
 ## Register a custom storage provider
 
@@ -2799,7 +3229,7 @@ default to another disk.
 {"archives":{"driver":"notes-archive","archiveRoot":"/srv/notes/archives"}}
 ```
 
-Provider cases (`contracts/fixtures/storage-providers-v1.json`) · Source, Notes and package runner (`contracts/test-storage-inventory.mjs`)
+[Provider cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-providers-v1.json) · [Source, Notes and package runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-inventory.mjs)
 
 ## Read stored bytes and text
 
@@ -2819,7 +3249,7 @@ The Notes console reads staged exports with `storage:local` in the native
 editions and the storage API in TypeScript. The shared fixture verifies the
 same text and bytes on local and S3 disks, including excess and truncated
 responses.
-Shared read cases (`contracts/fixtures/storage-reads-v1.json`) · Disk process test (`contracts/test-storage-s3.mjs`) · Notes process test (`contracts/test-storage-inventory.mjs`)
+[Shared read cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-reads-v1.json) · [Disk process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-s3.mjs) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-inventory.mjs)
 
 ## List stored files
 
@@ -2835,7 +3265,7 @@ In the Notes console, TypeScript uses the public disk listing. Go and
 Rust expose `storage:list` with `disk`, `path` and `deep`. The native
 preview returns up to 1,000 `entries`, a `truncated` flag and only the
 metadata present on each listed entry.
-Shared listing fixture (`contracts/fixtures/storage-listings-v1.json`) · Storage and Notes process test (`contracts/test-storage-s3.mjs`)
+[Shared listing fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-listings-v1.json) · [Storage and Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-s3.mjs)
 
 ## Inspect and publish local files
 
@@ -2870,8 +3300,8 @@ keeps the source mode, including private, public and group-readable
 permissions. A move retains the mode and removes the old name. Native
 service tests also verify that an oversized copy preserves the previous
 file's contents and mode.
-Shared local disk fixture (`contracts/fixtures/notes-local-storage-v1.json`) ·
-Notes console test (`contracts/test-notes-script-console.mjs`)
+[Shared local disk fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-local-storage-v1.json) ·
+[Notes console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-script-console.mjs)
 
 ## Use portable storage paths
 
@@ -2893,9 +3323,9 @@ and delete on both providers. It seeds older local filenames and S3 keys
 to verify exact listing and recovery. The Notes console also resolves
 aliases through its archive commands. The native Unicode tables match
 the pinned TypeScript adapter via `contracts/sync-storage-path-unicode.mjs`.
-Shared keys (`contracts/fixtures/storage-paths-v1.json`) ·
-Storage verification (`contracts/test-storage-s3.mjs`) ·
-Notes media verification (`contracts/test-notes-media-visibility.mjs`)
+[Shared keys](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/storage-paths-v1.json) ·
+[Storage verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-storage-s3.mjs) ·
+[Notes media verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-media-visibility.mjs)
 
 ## Back up an application database
 
@@ -2926,9 +3356,9 @@ node contracts/check-data.mjs ../go ../rust --case data.notes-database-backup.v1
 
 Use `--database-backup` to include the fixture in `contracts/check-editions.mjs`.
 
-TypeScript Notes (`apps/starter/README.md#back-up-an-application-database`) ·
-Go Notes (`../go/README.md#back-up-an-application-database`) ·
-Rust Notes (`../rust/docs/EDITION.md#back-up-an-application-database`)
+[TypeScript Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#back-up-an-application-database) ·
+[Go Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#back-up-an-application-database) ·
+[Rust Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#back-up-an-application-database)
 
 ## Preview private images
 
@@ -2957,8 +3387,8 @@ recorded disk for fallback previews.
 node contracts/check-data.mjs ../go ../rust --case data.notes-image-variants.v1
 ```
 
-Versioned image fixture (`contracts/fixtures/notes-image-variants-v1.json`) ·
-Process verification (`contracts/test-notes-image-variants.mjs`)
+[Versioned image fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-image-variants-v1.json) ·
+[Process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-image-variants.mjs)
 
 ## Reconstruct uploaded images
 
@@ -2979,7 +3409,7 @@ without adding an attachment or storing a file. Use `/attachments` to retain
 original bytes. A refused placement or definite note association failure
 cleans up the new managed image. Reads and deletion use the recorded disk
 after the write default changes. The fixture builds Rust with `image-avif`.
-Process verification (`contracts/test-notes-image-variants.mjs`)
+[Process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-image-variants.mjs)
 
 ## Write public and private media
 
@@ -3010,7 +3440,7 @@ The case reads real local file permissions and uses a loopback S3 fixture to
 assert anonymous access, MIME metadata and multipart ACL propagation. It
 checks private and cross-note denial, restart with a different default disk,
 and retirement from the app and the recorded disk.
-Process verification (`contracts/test-notes-media-visibility.mjs`)
+[Process verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-media-visibility.mjs)
 
 ## Choose managed upload types
 
@@ -3035,7 +3465,7 @@ streams an admitted file to `/imports` in the workspace library and renders
 the receipt's private download link. Uploading in a different workspace uses
 its own authorized library.
 
-Catalogue fixture (`contracts/fixtures/media-upload-types-v1.json`) · Browser verification (`contracts/test-notes-workspace-uploads.mjs`) · TypeScript guide (`apps/starter/README.md#choose-managed-upload-types`) · Go guide (`../go/README.md#choose-managed-upload-types`) · Rust guide (`../rust/docs/EDITION.md#choose-managed-upload-types`)
+[Catalogue fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/media-upload-types-v1.json) · [Browser verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspace-uploads.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#choose-managed-upload-types) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#choose-managed-upload-types) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#choose-managed-upload-types)
 
 Notes also supports the resumable upload protocol below on the managed
 file route. Replaying a completed upload returns the original file receipt.
@@ -3072,7 +3502,7 @@ receipt. If the writer committed before the receipt was saved, an app-owned
 writer can receive the complete stream again. Notes replaces the authorized
 file at the same path.
 
-Media fixture (`contracts/fixtures/consumer-resumable-upload-v1.json`) · Disk fixture (`contracts/fixtures/consumer-storage-upload-v2.json`) · Shared Notes process test (`contracts/test-notes-resumable-uploads.mjs`) · TypeScript guide (`apps/starter/README.md#stream-directly-to-a-workspace-disk`) · Go guide (`../go/README.md#stream-directly-to-a-workspace-disk`) · Rust guide (`../rust/docs/EDITION.md#stream-directly-to-a-workspace-disk`)
+[Media fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/consumer-resumable-upload-v1.json) · [Disk fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/consumer-storage-upload-v2.json) · [Shared Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-resumable-uploads.mjs) · [TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#stream-directly-to-a-workspace-disk) · [Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#stream-directly-to-a-workspace-disk) · [Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#stream-directly-to-a-workspace-disk)
 
 ## Notes webhook
 
@@ -3094,8 +3524,8 @@ again. Submitting different inputs with the same key returns HTTP 409. The
 worker runs the private branch by default. The shared runner checks the
 receipt and completed output using each Notes application's normal bootstrap
 and its own MariaDB schema.
-TypeScript Starter (`apps/starter/README.md#notes-webhook`) ·
-Portable Notes graph (`contracts/fixtures/note-intake.flow.json`)
+[TypeScript Starter](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#notes-webhook) ·
+[Portable Notes graph](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/note-intake.flow.json)
 
 ## Notes hosted form
 
@@ -3115,7 +3545,7 @@ as `{{env.NOTES_SITE_KEY}}` and `turnstileSecret` to a server-only reference
 such as `{ "secret": "NOTES_CHALLENGE_SECRET" }`. The host verifies the
 challenge before it starts durable work. The shared cases simulate its
 provider responses. [Cloudflare Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) ·
-Hosted form cases (`contracts/fixtures/notes-forms.json`)
+[Hosted form cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-forms.json)
 
 ## Schedule a queued job
 
@@ -3151,10 +3581,35 @@ ordinary pending work blocks removal. Rust retires an unstarted delayed
 delivery with its app state and keeps work with the same job name and
 payload version through an offline upgrade. Catch-up deliveries must drain
 before uninstall.
-Calendar and delivery cases (`contracts/fixtures/scheduler-v1.json`) ·
-TypeScript guide (`apps/starter/README.md#schedule-a-queued-job`) ·
-Go guide (`../go/README.md#schedule-a-queued-job`) ·
-Rust guide (`../rust/docs/EDITION.md#schedule-a-queued-job`)
+[Calendar and delivery cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/scheduler-v1.json) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#schedule-a-queued-job) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#schedule-a-queued-job) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#schedule-a-queued-job)
+
+## Resolve a local scheduled time
+
+Accept a valid ISO local date and time with a four-digit year and precision
+from minutes through nanoseconds. Resolve it in a named IANA timezone. Use the
+stored UTC instant for due-work queries and the selected timezone for the local
+calendar day. A publishing app uses this split for publication targets and the planned
+day displayed to editors. Validate before saving either value.
+
+The `reject` policy refuses skipped and repeated civil times. `earlier` and
+`later` select the corresponding UTC candidate. During a forward clock change
+they shift the requested time by the size of the gap. `compatible` selects the
+earlier repeat and shifts a skipped time forward. Offsets alone and invalid
+calendar values return an error. Use the language's normal UTC input handling
+for an already resolved instant.
+
+Notes runs `notes:resolve-local-time LOCAL_DATETIME TIMEZONE [POLICY]` without
+an application database. It prints the UTC `instant` and ISO `calendarDate` in
+the requested timezone, or exits unsuccessfully with no result. The shared
+fixture covers seasonal offsets, folds, one-hour and half-hour gaps, a skipped
+calendar day, timezone aliases and fractional seconds.
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-local-time-v1.json) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#resolve-a-local-scheduled-time) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#resolve-a-local-scheduled-time) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#resolve-a-local-scheduled-time)
 
 ## Operate the Notes schedule
 
@@ -3171,10 +3626,10 @@ The process check saves two private notes, closes web, and queues a manual
 summary. A separate worker counts the notes. History shows the original queue
 ID and the next hourly receipt. The Go case verifies authenticated wakeups and
 delivery after reconnecting the worker relay.
-Process check (`contracts/test-notes-scheduler.mjs`) ·
-TypeScript commands (`apps/starter/README.md#operate-the-notes-schedule`) ·
-Go commands (`../go/README.md#operate-the-notes-schedule`) ·
-Rust commands (`../rust/docs/EDITION.md#operate-the-notes-schedule`)
+[Process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-scheduler.mjs) ·
+[TypeScript commands](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#operate-the-notes-schedule) ·
+[Go commands](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#operate-the-notes-schedule) ·
+[Rust commands](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#operate-the-notes-schedule)
 
 ## Notes scheduled workflow
 
@@ -3205,9 +3660,9 @@ Custom Go consoles pass `flows.Durable` to `scheduler.RunCommand`. Rust uses
 At delivery the worker queues the next future slot and resolves the workflow
 by ID. Pending jobs can run late. Recovery reuses the accepted parent and
 resumes its awaited child from the saved result.
-Portable Notes graph (`contracts/fixtures/note-intake.flow.json`) ·
-Calendar and delayed delivery cases (`contracts/fixtures/notes-schedules.json`) ·
-Notes catalogue case (`contracts/test-notes-workflow-catalogue.mjs`)
+[Portable Notes graph](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/note-intake.flow.json) ·
+[Calendar and delayed delivery cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-schedules.json) ·
+[Notes catalogue case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workflow-catalogue.mjs)
 
 ## Edit workflow definition files
 
@@ -3232,10 +3687,10 @@ The file preserves named step order and distinguishes absent fields from
 explicit JSON nulls. Layout coordinates round to the nearest integer, with
 halfway ties toward positive infinity. Compile the saved graph against the
 application's registered blocks before executing it.
-Cross-edition save fixture (`contracts/test-flow-definition-files.mjs`) ·
-TypeScript guide (`apps/starter/README.md#edit-workflow-definition-files`) ·
-Go guide (`../go/README.md#edit-workflow-definition-files`) ·
-Rust guide (`../rust/docs/EDITION.md#edit-workflow-definition-files`)
+[Cross-edition save fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-flow-definition-files.mjs) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#edit-workflow-definition-files) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#edit-workflow-definition-files) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#edit-workflow-definition-files)
 
 ## Open the Notes Workflow Designer
 
@@ -3250,10 +3705,10 @@ revision. Notes keeps the existing top-level file path when a flow changes
 name. If a draft is stale, reopen the flow and reapply the edit. Saved form
 definitions take effect on the next request. Restart the workflow roles
 after changing the schedule catalogue.
-Shared browser fixture (`contracts/test-notes-workflow-designer.mjs`) ·
-TypeScript guide (`apps/starter/README.md#open-the-notes-workflow-designer`) ·
-Go guide (`../go/README.md#open-the-notes-workflow-designer`) ·
-Rust guide (`../rust/docs/EDITION.md#open-the-notes-workflow-designer`)
+[Shared browser fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workflow-designer.mjs) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#open-the-notes-workflow-designer) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#open-the-notes-workflow-designer) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#open-the-notes-workflow-designer)
 
 ## Inspect and replay Notes workflow runs
 
@@ -3279,10 +3734,10 @@ current definition with the same workflow ID. A new run links back to the
 selected run and reuses its input by default. Original replay works after the
 source file is withdrawn.
 
-Shared browser fixture (`contracts/test-notes-workflow-designer.mjs`) ·
-TypeScript guide (`apps/starter/README.md#inspect-and-replay-notes-workflow-runs`) ·
-Go guide (`../go/README.md#inspect-and-replay-notes-workflow-runs`) ·
-Rust guide (`../rust/docs/EDITION.md#inspect-and-replay-notes-workflow-runs`)
+[Shared browser fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workflow-designer.mjs) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#inspect-and-replay-notes-workflow-runs) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#inspect-and-replay-notes-workflow-runs) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#inspect-and-replay-notes-workflow-runs)
 
 ## Run an agent in a workflow
 
@@ -3304,10 +3759,10 @@ records the known cost. Only the current leased attempt may publish events.
 Use the Notes `note-triage.flow.json` example to see both the typed outputs
 and the fall-back review branch.
 
-Shared runtime fixture (`contracts/test-notes-flow-agent.mjs`) ·
-TypeScript guide (`apps/starter/README.md#run-an-agent-in-a-workflow`) ·
-Go guide (`../go/README.md#run-an-agent-in-a-workflow`) ·
-Rust guide (`../rust/docs/EDITION.md#run-an-agent-in-a-workflow`)
+[Shared runtime fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-flow-agent.mjs) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#run-an-agent-in-a-workflow) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#run-an-agent-in-a-workflow) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#run-an-agent-in-a-workflow)
 
 ## File-defined Notes agent
 
@@ -3328,7 +3783,7 @@ the same trusted context in each edition. It also compares formatted bytes and
 revisions. The durable cases execute the actual
 word-count tool with a simulated provider, apply the selected model and reasoning
 effort, and read the saved conversation from disposable MariaDB.
-File agent cases (`contracts/fixtures/defined-agents-v1.json`)
+[File agent cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/defined-agents-v1.json)
 
 ### Extend an agent in code
 
@@ -3347,7 +3802,7 @@ an empty path and revision. Binding then reports the missing file.
 `note-review` adds an app-owned reply rule and selects the word-count tool.
 The simulated provider checks the final prompt, inherited model and reasoning,
 and available tools. The runner executes the real tool and saves the exchange.
-Agent override cases (`contracts/fixtures/defined-agents-v1.json`)
+[Agent override cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/defined-agents-v1.json)
 
 ### Edit an agent
 
@@ -3368,7 +3823,7 @@ case updates one checkout in turn from TypeScript, Go and Rust, recovers an
 interrupted edit during the handoff and rejects a stale removal afterwards.
 Run `node contracts/check-ai.mjs GO_CHECKOUT RUST_CHECKOUT --case ai.agent-definition-edits.v1`
 to exercise the store APIs and shared revisions from source and fresh installs.
-Editor inputs (`contracts/fixtures/agent-edits-v1.json`) · Shared verification (`contracts/test-agent-definition-edits.mjs`)
+[Editor inputs](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/agent-edits-v1.json) · [Shared verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-agent-definition-edits.mjs)
 
 ### Register queued agent constructors
 
@@ -3382,8 +3837,8 @@ Unread steering keeps its state when it becomes a separate delivery.
 In Go and Rust, apply the additive schema change and update workers before
 the web role starts writing envelopes. Earlier rows still use the existing
 worker registration.
-Notes fixture (`contracts/fixtures/notes-queued-state-v1.json`) ·
-Process test (`contracts/test-notes-queued-state.mjs`)
+[Notes fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-queued-state-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-queued-state.mjs)
 
 ### Run an agent from the console
 
@@ -3405,7 +3860,7 @@ open until a text delta reaches stdout, and resumes the conversation in a fresh
 process. It also verifies that the saved-note assistant can load an owned
 note and refuses another owner. Wrong conversation scope, malformed JSON and
 unknown agents are rejected before contacting the model.
-Console run cases (`contracts/fixtures/notes-agent-run-v1.json`)
+[Console run cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-agent-run-v1.json)
 
 ### Preview an agent request
 
@@ -3425,7 +3880,7 @@ The Notes case prepares the same request twice, checks owner refusal and
 measures provider calls, conversation records and wallet balance around the
 preview. A live execution then sends equivalent model inputs and tool
 definitions to a disposable provider.
-Shared process fixture (`contracts/test-notes-provider-failover.mjs`)
+[Shared process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Build an agent's model input
 
@@ -3440,7 +3895,7 @@ In Notes, attach an image to a saved note and pass `--image=FILE_ID` to
 The worker uses the original note text and rechecks image access. The shared
 case compares preview, live and recovered provider inputs. Only trusted
 preview and live model calls receive inline bytes.
-Notes process fixture (`contracts/test-notes-provider-failover.mjs`)
+[Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Prepare a queued agent and approve its output
 
@@ -3454,7 +3909,7 @@ made during approval by root request ID to survive an interrupted checkpoint.
 In Notes, `notes:handoff OWNER NOTE [QUEUE_KEY]` checks ownership and saves
 the note ID and current title with the approved reply. The fixture checks
 revocation, direct and queued approval, and recovery without replay.
-Notes process fixture (`contracts/test-notes-provider-failover.mjs`)
+[Notes process fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Observe a queued workspace agent
 
@@ -3465,7 +3920,7 @@ acknowledging the job. Retries keep the root and reuse finalized output.
 Set `DB3_NOTES_AGENT_ACTIVITY_DIR` to an existing private directory. Queue
 the Notes workspace file assistant and steer it through its owned conversation.
 Each attempt records activity and release in its own JSON Lines file.
-Notes lifecycle case (`contracts/test-notes-workspace-agent.mjs`)
+[Notes lifecycle case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspace-agent.mjs)
 
 ### Edit workspace files with an agent
 
@@ -3483,8 +3938,8 @@ a nonzero exit and stopping on timeout. The console replays saved results.
 `view_image` reads PNG, JPEG, GIF or WebP in the workspace up to 20 MB.
 It sends a first-frame WebP up to 2048 pixels per side and saves the path and
 dimensions.
-Shared coding tool cases (`contracts/fixtures/notes-coding-editor-v1.json`) ·
-Console acceptance test (`contracts/test-notes-coding-editor.mjs`)
+[Shared coding tool cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-coding-editor-v1.json) ·
+[Console acceptance test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-coding-editor.mjs)
 
 ## Add your own AI key
 
@@ -3502,7 +3957,7 @@ The shared case opens Notes before enabling a key, checks TLS rejection
 before the provider receives a request, and then checks the default model,
 an explicit model and a replacement key across restarts. The previous saved
 summary remains private to its owner.
-Provider fixture (`contracts/fixtures/notes-provider-credentials-v1.json`) · Process test (`contracts/test-notes-provider-credentials.mjs`)
+[Provider fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-credentials-v1.json) · [Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-credentials.mjs)
 
 ## Configure AI provider failover
 
@@ -3549,11 +4004,11 @@ usage, including xAI's reported USD cost.
 node --import tsx contracts/test-notes-provider-failover.mjs ../go ../rust
 ```
 
-Shared fixture (`contracts/fixtures/notes-provider-failover-v1.json`) ·
-Process test (`contracts/test-notes-provider-failover.mjs`) ·
-TypeScript setup (`apps/starter/README.md#configure-ai-provider-failover`) ·
-Go setup (`../go/README.md#configure-ai-provider-failover`) ·
-Rust setup (`../rust/docs/EDITION.md#configure-ai-provider-failover`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-failover-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#configure-ai-provider-failover) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#configure-ai-provider-failover) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#configure-ai-provider-failover)
 
 ### Select providers for a call or agent
 
@@ -3584,11 +4039,11 @@ the pinned assistant model in a separate worker, and the explicit OpenAI
 reset. The HTTP request body accepts the note operation's input fields.
 Provider choices come from the app's server configuration.
 
-Shared fixture (`contracts/fixtures/notes-provider-failover-v1.json`) ·
-Process test (`contracts/test-notes-provider-failover.mjs`) ·
-TypeScript setup (`apps/starter/README.md#select-providers-for-a-call-or-agent`) ·
-Go setup (`../go/README.md#select-providers-for-a-call-or-agent`) ·
-Rust setup (`../rust/docs/EDITION.md#select-providers-for-a-call-or-agent`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-failover-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#select-providers-for-a-call-or-agent) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#select-providers-for-a-call-or-agent) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#select-providers-for-a-call-or-agent)
 
 ### Set a provider inactivity limit
 
@@ -3601,7 +4056,7 @@ Before a stream event, `ai_provider_inactivity_timeout` permits fallback
 or queue retry. After an event, the run retains the failure code and stops
 replay. The fixture checks silent headers, a silent open stream, a longer
 active stream and the saved failure through the actual Notes worker.
-Notes provider test (`contracts/test-notes-provider-failover.mjs`)
+[Notes provider test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ## Coordinate provider capacity
 
@@ -3642,11 +4097,11 @@ connection described above.
 node --import tsx contracts/test-notes-provider-capacity.mjs ../go ../rust
 ```
 
-Shared fixture (`contracts/fixtures/notes-provider-capacity-v1.json`) ·
-Process test (`contracts/test-notes-provider-capacity.mjs`) ·
-TypeScript setup (`apps/starter/README.md#coordinate-provider-capacity`) ·
-Go setup (`../go/README.md#coordinate-provider-capacity`) ·
-Rust setup (`../rust/docs/EDITION.md#coordinate-provider-capacity`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-capacity-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-capacity.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#coordinate-provider-capacity) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#coordinate-provider-capacity) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#coordinate-provider-capacity)
 
 ## Reserve provider budget
 
@@ -3669,10 +4124,10 @@ The shared transport cases cover direct text, structured Responses,
 embeddings, images, streamed results, denial, cancellation and accounting
 failure.
 
-Shared fixture (`contracts/fixtures/ai-provider-budget-v1.json`) ·
-TypeScript setup (`apps/starter/README.md#reserve-provider-budget`) ·
-Go setup (`../go/README.md#reserve-provider-budget`) ·
-Rust setup (`../rust/docs/EDITION.md#reserve-provider-budget`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/ai-provider-budget-v1.json) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#reserve-provider-budget) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#reserve-provider-budget) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#reserve-provider-budget)
 
 ### Budget Notes provider requests
 
@@ -3733,11 +4188,11 @@ while the previous web process runs and reuses the saved note and session.
 With the 0.1.4 executable it also saves a measured hold before migration and
 checks that the new process counts that usage against the note's allowance.
 
-Shared fixture (`contracts/fixtures/notes-provider-budget-v1.json`) ·
-Process test (`contracts/test-notes-provider-budget.mjs`) ·
-TypeScript (`apps/starter/README.md#budget-notes-provider-requests`) ·
-Go (`../go/README.md#budget-notes-provider-requests`) ·
-Rust (`../rust/docs/EDITION.md#budget-notes-provider-requests`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-budget-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-budget.mjs) ·
+[TypeScript](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#budget-notes-provider-requests) ·
+[Go](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#budget-notes-provider-requests) ·
+[Rust](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#budget-notes-provider-requests)
 
 ## Spend AI credits
 
@@ -3768,8 +4223,8 @@ expiry. A key belongs to its first wallet.
 The fixture runs separate consoles, races holds and spends, and forces a
 failed debit after allocation.
 The operator commands accept an explicit `at` for repeatable clock cases.
-Versioned wallet fixture (`contracts/fixtures/notes-credits-v1.json`) ·
-Wallet console test (`contracts/test-notes-credits.mjs`) · Provider receipt test (`contracts/test-notes-provider-failover.mjs`)
+[Versioned wallet fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-credits-v1.json) ·
+[Wallet console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-credits.mjs) · [Provider receipt test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Refill a monthly allowance
 
@@ -3790,7 +4245,7 @@ The period receipt prevents a second refill after spending, cancellation,
 restart or concurrent access. `pause-allowance` and `end-allowance` keep
 issued credits until expiry. `resume-allowance` prorates the current period
 if it still needs a grant. New grants first repay any outstanding debt.
-Shared allowance cases (`contracts/fixtures/notes-allowances-v1.json`) · Console test (`contracts/test-notes-allowances.mjs`)
+[Shared allowance cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-allowances-v1.json) · [Console test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-allowances.mjs)
 
 ### Refill a wallet automatically
 
@@ -3819,7 +4274,7 @@ resume a refill after a lost response. A replay of the triggering operation
 reuses its purchase receipt. Credits arrive after confirmed payment. The
 purchase history includes the hosted payment link while authentication is
 pending.
-Shared top-up test (`contracts/test-notes-auto-top-ups.mjs`) · [Saved-card purchases](#buy-a-pack-with-a-saved-card)
+[Shared top-up test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-auto-top-ups.mjs) · [Saved-card purchases](#buy-a-pack-with-a-saved-card)
 
 ### Charge a queued agent run
 
@@ -3853,7 +4308,7 @@ The fixture races two workers on the last credit, checks the outgoing token
 ceiling and settles the first call when a tool follow-up hits the limit.
 It also checks charges after context-limit failure and Stop, and forces native
 retry after a wallet write failure or a worker exit.
-Worker and wallet fixture (`contracts/test-notes-provider-failover.mjs`)
+[Worker and wallet fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Charge a direct agent run
 
@@ -3869,7 +4324,7 @@ the result is saved, the reply still returns the answer. An operator can
 read the saved subtotal and settle the same `ai-run:<request-id>` receipt
 through `notes:credits`. The fixture checks a direct hold against queue
 admission, an outgoing token ceiling, Stop and recovery from a failed debit.
-Direct and queued credit fixture (`contracts/test-notes-provider-failover.mjs`)
+[Direct and queued credit fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Charge provider calls made by tools
 
@@ -3888,7 +4343,7 @@ or report an interrupted tool. Running the generation again could incur a new ch
 The three-edition fixture checks exact tokens and provider cost, the separate
 owned transcript, one debit in the note wallet and a capped follow-up call.
 Both HTTP and queue entry points exercise the same case.
-Paid tool fixture (`contracts/test-notes-provider-failover.mjs`)
+[Paid tool fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Finish cleanup with an empty wallet
 
@@ -3907,7 +4362,7 @@ receipt. Ordinary HTTP turns keep their prepaid admission checks.
 The shared fixture runs direct and queued handoffs from an unfunded wallet,
 reads the balance while the provider call is active and reconciles both saved
 charges with a later grant. It also checks owner refusal and queue replay.
-Handoff credit fixture (`contracts/test-notes-provider-failover.mjs`)
+[Handoff credit fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ### Check the account allowance
 
@@ -3940,7 +4395,7 @@ Notes also applies account standing to ordinary per-note AI credits, which
 return HTTP 402 with `ai_credits_exhausted` for declined new submissions.
 The shared fixtures cover provider fallback, a queued turn refused after a
 dispute, and a running call that settles after the account hold.
-Account allowance fixture (`contracts/test-notes-provider-failover.mjs`)
+[Account allowance fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-provider-failover.mjs)
 
 ## Track direct AI conversations
 
@@ -3972,11 +4427,11 @@ and the audit retains the completed provider response and reported usage.
 The shared process test covers both formats, exact provider inputs,
 ownership, opt-out, two failure modes, and history after web replacement.
 
-Shared fixture (`contracts/fixtures/notes-generation-v1.json`) ·
-Process test (`contracts/test-notes-generation.mjs`) ·
-TypeScript setup (`apps/starter/README.md#track-direct-ai-conversations`) ·
-Go setup (`../go/README.md#track-direct-ai-conversations`) ·
-Rust setup (`../rust/docs/EDITION.md#track-direct-ai-conversations`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-generation-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-generation.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#track-direct-ai-conversations) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#track-direct-ai-conversations) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#track-direct-ai-conversations)
 
 ## Give an agent a scoped app route
 
@@ -4001,8 +4456,8 @@ same tool schemas to the model and delivers the route's response or public
 refusal as text. Each call checks current ownership and activation. The
 in-app assistant works without the MCP endpoint enabled.
 
-Notes API and tool test (`contracts/test-notes-route-tools.mjs`) ·
-Queued agent test (`contracts/test-notes-agent-routes.mjs`) ·
+[Notes API and tool test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-route-tools.mjs) ·
+[Queued agent test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-agent-routes.mjs) ·
 [App route reference](#describe-an-app-api)
 
 ## Use agent skills
@@ -4031,7 +4486,7 @@ tool loop in a direct turn and a separate worker. It also checks refusal
 for an unlisted skill and verifies the assistant starts without the tool
 when the setting is empty.
 
-Shared skill cases (`contracts/fixtures/agent-skills-v1.json`) · Notes process test (`contracts/test-notes-past-conversations.mjs`)
+[Shared skill cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/agent-skills-v1.json) · [Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-past-conversations.mjs)
 
 ### Prepare a coding workspace
 
@@ -4057,7 +4512,7 @@ catalogue and workspace commands. Run `npm run skills:build`, then
 TypeScript checkout after editing either. The conformance gate checks the
 generated bytes and runs the same workspace cases in each edition.
 Run `--case ai.workspace-skills.v1` with the AI gate to check the same
-operations from fresh packages. Shared workspace cases (`contracts/fixtures/workspace-skills-v1.json`) · Package test (`contracts/test-workspace-skills.mjs`)
+operations from fresh packages. [Shared workspace cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/workspace-skills-v1.json) · [Package test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-workspace-skills.mjs)
 
 ## Search saved AI conversations
 
@@ -4076,7 +4531,7 @@ In your app, select a family by scope, owner or shared ownership, agent names
 and exact metadata. Missing metadata keys match null. Grant transcript access
 in the host's reader policy before returning descriptions or message text.
 Individual reader decisions can shorten a result page.
-Shared Notes process test (`contracts/test-notes-generation.mjs`)
+[Shared Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-generation.mjs)
 
 ## Use earlier conversations in an agent
 
@@ -4096,8 +4551,8 @@ After a successful direct or queued turn, a separate structured provider call
 summarizes recent text and stores a title, summary and one complete icon.
 A custom title is preserved. Summary calls skip conversation tracking, and
 summary failure leaves the recorded agent result available to readers.
-Shared Notes process test (`contracts/test-notes-past-conversations.mjs`) ·
-Versioned fixture (`contracts/fixtures/notes-past-conversations-v1.json`)
+[Shared Notes process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-past-conversations.mjs) ·
+[Versioned fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-past-conversations-v1.json)
 
 ## Generate embeddings and illustrations
 
@@ -4128,11 +4583,11 @@ vectors and URL-only image responses fail before a result or attachment is retur
 node --import tsx contracts/test-notes-generation.mjs ../go ../rust
 ```
 
-Shared fixture (`contracts/fixtures/notes-generation-v1.json`) ·
-Process test (`contracts/test-notes-generation.mjs`) ·
-TypeScript setup (`apps/starter/README.md#generate-embeddings-and-illustrations`) ·
-Go setup (`../go/README.md#generate-embeddings-and-illustrations`) ·
-Rust setup (`../rust/docs/EDITION.md#generate-embeddings-and-illustrations`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-generation-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-generation.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#generate-embeddings-and-illustrations) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#generate-embeddings-and-illustrations) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#generate-embeddings-and-illustrations)
 
 ## Prepare embedding passages
 
@@ -4173,11 +4628,11 @@ node contracts/generate-cl100k.mjs ../go ../rust --write
 node --import tsx contracts/generate-embedding-passages.mjs --write
 ```
 
-Shared passage fixture (`contracts/fixtures/embedding-passages-v1.json`) ·
-Process test (`contracts/test-notes-generation.mjs`) ·
-TypeScript setup (`apps/starter/README.md#prepare-embedding-passages`) ·
-Go setup (`../go/README.md#prepare-embedding-passages`) ·
-Rust setup (`../rust/docs/EDITION.md#prepare-embedding-passages`)
+[Shared passage fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/embedding-passages-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-generation.mjs) ·
+[TypeScript setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#prepare-embedding-passages) ·
+[Go setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#prepare-embedding-passages) ·
+[Rust setup](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#prepare-embedding-passages)
 
 ## Find related notes
 
@@ -4204,7 +4659,7 @@ Indexing and search use the retained vector and make zero additional provider
 requests. General vector queries in all three editions support a named
 distance projection, an inclusive cutoff and optional distance ordering.
 MariaDB is the shared backend for this contract.
-Notes vectors (`contracts/fixtures/notes-generation-v1.json`) · Process test (`contracts/test-notes-generation.mjs`)
+[Notes vectors](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-generation-v1.json) · [Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-generation.mjs)
 
 ## Write and open a versioned workspace file
 
@@ -4243,12 +4698,12 @@ cleanup, verifies the old link and pinned downloads are closed, and writes
 at the same path from a separate worker. Retrying cleanup by the original
 ID removes the old object and leaves the replacement's bytes available.
 
-View link cases (`contracts/fixtures/view-links-v1.json`) ·
-Workspace file cases (`contracts/fixtures/workspace-files-v1.json`) ·
-Process test (`contracts/test-notes-workspaces.mjs`) ·
-TypeScript guide (`apps/starter/README.md#write-and-open-a-versioned-workspace-file`) ·
-Go guide (`../go/README.md#write-and-open-a-versioned-workspace-file`) ·
-Rust guide (`../rust/docs/EDITION.md#write-and-open-a-versioned-workspace-file`)
+[View link cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/view-links-v1.json) ·
+[Workspace file cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/workspace-files-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspaces.mjs) ·
+[TypeScript guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#write-and-open-a-versioned-workspace-file) ·
+[Go guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#write-and-open-a-versioned-workspace-file) ·
+[Rust guide](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#write-and-open-a-versioned-workspace-file)
 
 ### Write files from a queued workspace agent
 
@@ -4281,8 +4736,8 @@ from the admitted call's receipt, even if a newer draft is current.
 The test overlaps both writers, rejects one tool-result insert after storage
 commits and confirms recovery of the pinned result after a later web edit.
 
-Shared agent fixture (`contracts/fixtures/notes-workspace-agent-v1.json`) ·
-Process test (`contracts/test-notes-workspace-agent.mjs`)
+[Shared agent fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-workspace-agent-v1.json) ·
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspace-agent.mjs)
 
 ### Generate an image in a workspace
 
@@ -4357,7 +4812,7 @@ assistant. It checks draft text, call pairing and screenshot dimensions. A
 pending safety check or out-of-viewport batch leaves the message field empty.
 Use `--case ai.browser-computer.v1` with the AI compatibility gate to run the
 same check on fresh packages.
-Process test (`contracts/test-notes-computer.mjs`)
+[Process test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-computer.mjs)
 
 ## Build a defensive security review agent
 
@@ -4386,10 +4841,10 @@ Run the shared conformance case with disposable loopback MariaDB in
 node contracts/test-notes-security-review.mjs ../go ../rust
 ```
 
-Shared input fixture (`contracts/fixtures/notes-security-review-v1.json`) ·
-TypeScript Notes (`apps/starter/README.md#build-a-defensive-security-review-agent`) ·
-Go Notes (`../go/README.md#build-a-defensive-security-review-agent`) ·
-Rust Notes (`../rust/docs/EDITION.md#build-a-defensive-security-review-agent`)
+[Shared input fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-security-review-v1.json) ·
+[TypeScript Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/apps/starter/README.md#build-a-defensive-security-review-agent) ·
+[Go Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/../go/README.md#build-a-defensive-security-review-agent) ·
+[Rust Notes](https://github.com/db3ai/framework/blob/framework-v0.2.0/../rust/docs/EDITION.md#build-a-defensive-security-review-agent)
 
 ## Notes AI conversation
 
@@ -4416,7 +4871,7 @@ refuses it. After a host restart, the provider sees the earlier answer and
 the failed question. History then shows the successful follow-up as the
 next exchange. These cases use simulated provider replies and independent
 MariaDB stores.
-Conversation cases (`contracts/fixtures/notes-conversations.json`)
+[Conversation cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-conversations.json)
 
 ### Use hosted web search
 
@@ -4450,7 +4905,7 @@ one additional model call, and the original and follow-up charges. A second
 case replaces the credentials and verifies that the run stops with only the
 initial provider call and its charge. Both cases read saved state through a
 restarted web process.
-Hosted search cases (`contracts/fixtures/notes-provider-failover-v1.json`)
+[Hosted search cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-failover-v1.json)
 
 ### Search a reference file collection
 
@@ -4480,7 +4935,7 @@ Run the Notes case against disposable MariaDB and simulated providers.
 node --import tsx contracts/test-notes-provider-failover.mjs ../go ../rust --file-search
 ```
 
-Shared provider fixture (`contracts/fixtures/notes-provider-failover-v1.json`)
+[Shared provider fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-failover-v1.json)
 
 ### Inspect AI usage
 
@@ -4506,14 +4961,14 @@ native packages. After reviewing a table change with the shared pricing
 fixtures, regenerate both embedded snapshots from the TypeScript checkout
 with `node --import tsx contracts/sync-provider-pricing.mjs ../go ../rust --write`.
 The edition verifier checks the snapshots and runs the same pricing cases
-against each calculator. Shared pricing cases (`contracts/fixtures/provider-pricing-v1.json`)
+against each calculator. [Shared pricing cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/provider-pricing-v1.json)
 
 The Notes generation scenario checks persisted summary, embedding and image
 prices. The failover scenario checks OpenRouter's billed cost for direct and
 queued requests. It reads the subtotal after the web process is replaced and
 checks that complete cost stays unknown when a failed call lacks a price.
-Notes generation cases (`contracts/fixtures/notes-generation-v1.json`)
-Provider failover cases (`contracts/fixtures/notes-provider-failover-v1.json`)
+[Notes generation cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-generation-v1.json)
+[Provider failover cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-provider-failover-v1.json)
 
 The shared case has a queued turn waiting for a worker, a priced call,
 a refusal without reported usage, a measured response with an unknown
@@ -4527,7 +4982,7 @@ test settlement-only retries that use the saved result. The Go regression
 also simulates a charge whose acknowledgement was lost after commit.
 Wallet ownership, conversion to credits and pre-call holds are separate
 application policy.
-Shared Notes usage vectors (`contracts/fixtures/notes-conversations.json`)
+[Shared Notes usage vectors](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-conversations.json)
 
 ### Queue a turn
 
@@ -4549,7 +5004,7 @@ The fixture submits both turns before starting a new host. The first
 provider call receives only the earlier conversation and its own question.
 The follow-up sees the completed first answer. The tests also exercise
 receipt deduplication and denied reads through a different account or note.
-Queued conversation cases (`contracts/fixtures/notes-conversations.json`)
+[Queued conversation cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-conversations.json)
 
 ### Stop a conversation
 
@@ -4581,7 +5036,7 @@ replica and observes the active worker's provider connection close. It also
 stops a live web request from the other replica in both directions. The
 replicas reconcile the durable state when their control link reconnects.
 [Worker relay setup](#push-results-from-a-separate-worker)
-Stop and continuation cases (`contracts/fixtures/notes-conversations.json`)
+[Stop and continuation cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-conversations.json)
 
 ### Steer a conversation
 
@@ -4598,13 +5053,6 @@ text and file list accepted for that key take effect once. Unread steering goes 
 next model call in acceptance order, after the current tool outputs. If
 the turn finishes before the next model call, the worker receives the
 unread messages and their files as ordinary queued follow-ups.
-
-The Rust development branch also supports `POST /api/notes/{noteId}/conversation/{conversationId}/interrupt`
-for accepted guidance that is still unread. Only the owner and matching
-note can interrupt. Exactly one racing caller receives `interrupted: true`.
-The queued attempt reports `agent_interrupted` and transfers the message to
-the next job. The ordinary stop route cancels pending work.
-[Local Rust proof](../packages/app/src/ai/tests/queued.rs)
 
 #### Attach an image to an AI turn
 
@@ -4636,8 +5084,8 @@ The shared fixture uploads PNG and WebP images, verifies their delivery on
 direct, queued, inline and late turns, then checks saved IDs, retry order and
 foreign access. It also checks that a replacement host can load an
 attachment already saved in the conversation.
-Steering cases (`contracts/fixtures/notes-conversations.json`) ·
-Source and installed Notes runner (`contracts/test-notes-ai-attachments.mjs`)
+[Steering cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-conversations.json) ·
+[Source and installed Notes runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-ai-attachments.mjs)
 
 #### Attach a document to an AI turn
 
@@ -4678,8 +5126,8 @@ and image order, same-account reuse after a restart, isolation between
 rotated credentials and alternate base URLs, and removal without losing
 the saved conversation.
 Each edition uses a simulated provider.
-Document cases (`contracts/fixtures/notes-documents-v1.json`) ·
-Source and installed Notes runner (`contracts/test-notes-ai-attachments.mjs`)
+[Document cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-documents-v1.json) ·
+[Source and installed Notes runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-ai-attachments.mjs)
 
 #### Read spreadsheet rows in an AI turn
 
@@ -4700,8 +5148,8 @@ The installed Notes cases also read TSV, a named Excel sheet and a page
 near the end of a saved workbook through the same worker tool. Enable
 `spreadsheet-xlsx` when building a Rust API or worker profile that reads workbooks.
 [Spreadsheet media contract](#read-spreadsheet-pages) ·
-Queued CSV case (`contracts/fixtures/notes-documents-v1.json`) ·
-Shared spreadsheet pages (`contracts/fixtures/spreadsheet-rows-v1.json`)
+[Queued CSV case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-documents-v1.json) ·
+[Shared spreadsheet pages](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/spreadsheet-rows-v1.json)
 
 #### Compact a long AI conversation
 
@@ -4725,7 +5173,7 @@ Apply the updated AI schema before starting the Go and Rust roles.
 The shared Notes test pauses compacting output, admits a follow-up, completes a
 tool call, replaces the worker and rotates the credential. Each edition uses
 its own queue, persistence and Responses adapter with a simulated provider.
-Compaction scenario (`contracts/fixtures/notes-compaction-v1.json`)
+[Compaction scenario](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-compaction-v1.json)
 
 #### Inspect conversation context
 
@@ -4750,7 +5198,7 @@ measurement or compaction transition. After reconnecting, read the authorized
 snapshot. Go and Rust also emit the event in the console stream. Notes uses the
 same owner and note checks for the context and transcript. Apply the Go or
 Rust migration before starting the updated processes.
-Shared measurement cases (`contracts/fixtures/notes-compaction-v1.json`)
+[Shared measurement cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-compaction-v1.json)
 
 #### Read a saved conversation snapshot
 
@@ -4772,7 +5220,7 @@ The snapshot retains the attempt and timestamps for newly started runs.
 Earlier records can have an unknown start time. The process check uses the
 framework client's snapshot validator while a separate worker is paused, after
 web replacement, and when a second turn is waiting behind the queue head.
-Cross-edition process check (`contracts/test-notes-context-limit.mjs`)
+[Cross-edition process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-context-limit.mjs)
 
 #### Notify the user about a conversation
 
@@ -4800,7 +5248,7 @@ The shared case queues two turns and stops the web role before execution.
 It checks owner-scoped attention, a stable link, and mail after reopening
 only one conversation. Its browser mode verifies the acknowledgment through
 the Notes page.
-Fixture (`contracts/fixtures/notes-attention-v1.json`) · Process check (`contracts/test-notes-agent-attention.mjs`)
+[Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-attention-v1.json) · [Process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-agent-attention.mjs)
 
 #### Reconnect to a running conversation
 
@@ -4825,7 +5273,7 @@ socket service. The shared process check replaces the web host in the middle of
 a streamed response, proves the worker sent a delta while the host was offline,
 then verifies that the reattached client receives later text and recovers the
 complete saved answer. It also exercises a revoked session and the status view.
-Cross-edition process check (`contracts/test-notes-context-limit.mjs`)
+[Cross-edition process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-context-limit.mjs)
 
 #### Use the Notes assistant in the browser
 
@@ -4842,7 +5290,7 @@ Sync the shared browser bundle with
 `node contracts/sync-notes-assistant.mjs ../go ../rust`. Run
 `node contracts/check-ai.mjs ../go ../rust --case ai.browser-assistant.v1`
 to check navigation and stream recovery in a dedicated Chromium profile.
-Cross-edition process and browser check (`contracts/test-notes-context-limit.mjs`)
+[Cross-edition process and browser check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-context-limit.mjs)
 
 #### Recover from the context limit
 
@@ -4864,8 +5312,8 @@ Go hosts apply the AI migration before serving the updated run receipt. The
 shared process check exercises an SSE refusal after a tool call, an authorized
 read after restart, explicit continuation and a legacy JSON refusal. It uses
 the same fixture in all three Notes editions with disposable MariaDB.
-Recovery fixture (`contracts/fixtures/notes-context-limit-v1.json`) ·
-Cross-edition process check (`contracts/test-notes-context-limit.mjs`)
+[Recovery fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-context-limit-v1.json) ·
+[Cross-edition process check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-context-limit.mjs)
 
 ### Recover an expired worker attempt
 
@@ -4875,7 +5323,7 @@ enters the handler with a fresh lease and an incremented attempt count.
 Success completes the job. An ordinary error ends delivery once the try
 budget is spent. A deliberate deferral restores the try and keeps the job
 eligible. The old lease loses write access.
-Shared expired delivery cases (`contracts/fixtures/queue-expiry.json`)
+[Shared expired delivery cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/queue-expiry.json)
 
 Set the failure budget with `maxTries` in TypeScript, `MaxAttempts` in
 Go and `max_attempts` in Rust.
@@ -4903,7 +5351,7 @@ security validation. [Filesystem reference](https://doc.rust-lang.org/std/fs/fn.
 Web and workers use this file when started from the project directory. Supply
 the same deployment-managed key to both roles. Keep the key backed up separately
 from the database.
-Setup cases (`contracts/fixtures/application-key-v1.json`) · Notes command check (`contracts/test-notes-application-key.mjs`)
+[Setup cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/application-key-v1.json) · [Notes command check](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-application-key.mjs)
 
 ## Store encrypted model settings
 
@@ -4922,7 +5370,7 @@ The shared suite checks SQL schema, request rules, rejected inputs, rotation
 and reads across all writers. Selected ciphertext copied from a different
 table or column fails authentication. Run with `--durable` in the edition
 gate or `--packaged` in fresh projects.
-Encrypted settings fixture (`contracts/fixtures/encrypted-json-v2.json`) · MariaDB suite (`contracts/test-encrypted-json.mjs`)
+[Encrypted settings fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/encrypted-json-v2.json) · [MariaDB suite](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-encrypted-json.mjs)
 
 ## Email a workspace memo
 
@@ -4935,7 +5383,7 @@ Use `PUT {"apiKey":"…"}` to save or `PUT {"apiKey":null}` to clear the key.
 `POST` on its `/send-memo` path emails the owner. `202` means Resend accepted
 the request. [Resend API](https://resend.com/docs/api-reference/emails/send-email)
 
-The shared test (`contracts/test-notes-workspace-integration.mjs`) checks rotation,
+The [shared test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-workspace-integration.mjs) checks rotation,
 restart, provider refusal and rejection of copied credentials.
 
 ## Extend the account model
@@ -4961,9 +5409,9 @@ new session. Native service cases load the configured model directly and verify
 that a failed bearer insert rolls back the app-owned account fields. Go Notes
 also runs sessions, recovery and account merge on a custom account table and
 checks that the installed database refuses a change of table.
-Identity fixture (`contracts/fixtures/notes-identity-v1.json`) ·
-Password and session cases (`contracts/test-notes-sessions.mjs`) ·
-Provider case (`contracts/test-notes-google.mjs`)
+[Identity fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-identity-v1.json) ·
+[Password and session cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-sessions.mjs) ·
+[Provider case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-google.mjs)
 
 ### Use app-owned Auth tables
 
@@ -5008,12 +5456,12 @@ let auth = auth.with_persistence_tables(AuthTables {
 })?;
 ```
 
-The shared fixture (`contracts/fixtures/auth-persistence-v1.json`) uses the configured
+The [shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-persistence-v1.json) uses the configured
 tables for password and external sign-in, bearer revocation, single-use
 password recovery and encrypted authenticator state. An app-owned column
 retains its value through reopening and credential updates. The native
 cases also verify account consolidation with the configured tables.
-Persistence case (`contracts/test-auth-persistence.mjs`)
+[Persistence case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Extend the provider model
 
@@ -5031,11 +5479,11 @@ account-scoped lookup for internal records.
 - **Rust** attaches a `RecordBehavior` to `ProviderModel::define`, binds it
   through `with_provider_model`, and reads through `provider_record`.
 
-The shared fixture (`contracts/fixtures/auth-provider-model-v1.json`) checks a required
+The [shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-provider-model-v1.json) checks a required
 hidden field, normalized values, rejected refresh, password change and recovery,
 and rollback of a rejected external enrollment. Two concurrent enrollments of the
 same verified subject must converge on one account and provider link.
-Provider model case (`contracts/test-auth-persistence.mjs`)
+[Provider model case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Extend the session model
 
@@ -5052,10 +5500,10 @@ authorized account.
 - **Rust** uses `SessionModel::define` with a `RecordBehavior`, binds it
   through `with_session_model`, and reads through `session_record`.
 
-The shared fixture (`contracts/fixtures/auth-session-model-v1.json`) covers a required
+The [shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-session-model-v1.json) covers a required
 hidden field without a database default, field normalization, failed
 issuance and use, account-scoped reads and revocation.
-Session model case (`contracts/test-auth-persistence.mjs`)
+[Session model case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Extend the recovery model
 
@@ -5072,12 +5520,12 @@ revokes existing sessions while retaining the saved app fields.
 - **Rust** uses `PasswordResetModel::define` with a `RecordBehavior` and
   `with_password_reset_model`. Read app fields through `password_reset_record`.
 
-The shared fixture (`contracts/fixtures/auth-recovery-model-v1.json`) verifies required
+The [shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-recovery-model-v1.json) verifies required
 private data, a refused issuance, rollback with the caller's transaction,
 reopened state and single-use redemption.
 Its TypeScript model declares three fractional digits on `expiresAt` to
 retain the same fractional deadline as the native schema.
-Recovery model case (`contracts/test-auth-persistence.mjs`)
+[Recovery model case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Extend the two-factor model
 
@@ -5097,7 +5545,7 @@ fresh record. Auth owns the encrypted authenticator state and recovery digests.
 Go and Rust assign record IDs on the first modeled save. Legacy enrollment
 timestamps can be empty. The shared case checks scoped reads, normalized private
 fields, failed attempts and rollback of refused replacement, sign-in and removal.
-Shared fixture (`contracts/fixtures/auth-two-factor-model-v1.json`) · Two-factor model case (`contracts/test-auth-persistence.mjs`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-two-factor-model-v1.json) · [Two-factor model case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Store private password fields
 
@@ -5112,7 +5560,7 @@ activates the replacement. After a failed write, retry with the pending input
 or assign a blank value to cancel it. A blank update on a stale record leaves
 a hash saved by another caller intact. Omitted projections carry no credential.
 
-Shared fixture (`contracts/fixtures/password-fields-v1.json`) · MariaDB suite (`contracts/test-password-fields.mjs`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/password-fields-v1.json) · [MariaDB suite](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-password-fields.mjs)
 
 ## Use an application password verifier
 
@@ -5130,7 +5578,7 @@ The shared fixture reopens Auth with an application provider, checks an existing
 db3 credential, and imports an app-formatted credential into disposable MariaDB.
 It verifies both formats, the unknown-account check and migration back to db3
 scrypt on password change or recovery.
-Shared fixture (`contracts/fixtures/auth-password-hash-v1.json`) · Auth case (`contracts/test-auth-persistence.mjs`)
+[Shared fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-password-hash-v1.json) · [Auth case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Limit failed password sign-ins
 
@@ -5166,8 +5614,8 @@ Set `AUTH_PASSWORD_SUSPENSION_MAX_ATTEMPTS` to an integer from 1 to 1000000 and
 the Notes defaults. The test uses concurrent sign-ins, a replaced web process
 and the ordinary recovery worker against a disposable database. It sets the
 fixture's saved timestamp to exercise elapsed cooldown deterministically.
-Shared policy and outcomes (`contracts/fixtures/password-suspension-v1.json`) ·
-Notes verification (`contracts/test-notes-password-suspension.mjs`)
+[Shared policy and outcomes](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/password-suspension-v1.json) ·
+[Notes verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-password-suspension.mjs)
 
 ### Change a signed-in password
 
@@ -5186,7 +5634,7 @@ The shared case forces a revocation write to fail and checks that the
 existing password, reset proof and sessions still work. Two competing
 changes using the same current credential admit one replacement. After
 commit, the old proof and sessions fail and another account stays signed in.
-Notes password verification (`contracts/test-notes-password-suspension.mjs`)
+[Notes password verification](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-password-suspension.mjs)
 
 ### Issue a session from verified authentication
 
@@ -5199,7 +5647,7 @@ Use a relative lifetime, a fixed UTC deadline, or no expiry. The fixed
 deadline takes precedence. The shared fixture checks the saved deadline,
 active device list and revocation. Rust also widens legacy bearer expiry
 columns to UTC `DATETIME(3)` while preserving existing instants on migration.
-Session expiry cases (`contracts/fixtures/session-expiry-v1.json`)
+[Session expiry cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/session-expiry-v1.json)
 
 Set `DB3_NOTES_RENEW_SESSION_ON_PASSWORD_CHANGE=1` to keep the current
 device signed in after a verified change. Notes locks and rechecks the
@@ -5213,7 +5661,7 @@ recovery links are still usable.
 The shared case forces the insertion to fail, then checks successful
 replacement under competing requests. It verifies the old cookies fail
 and the new bearer still works after the web process restarts.
-Notes replacement case (`contracts/test-notes-password-suspension.mjs`)
+[Notes replacement case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-password-suspension.mjs)
 
 ## Notes password recovery
 
@@ -5252,7 +5700,7 @@ valid proof. One request succeeds, old sessions lose access, and another
 account retains its session.
 The Go suite also forces session revocation to fail and checks that the
 credential and proofs can still be used after rollback.
-Shared recovery cases (`contracts/fixtures/password-recovery.json`)
+[Shared recovery cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/password-recovery.json)
 
 ### Set a recovery link deadline
 
@@ -5266,7 +5714,7 @@ The same options apply when the worker seals a message in its SQL
 transaction. Deliver the proof after commit. The shared cases verify the
 stored deadline, rollback, expiry refusal and single-use redemption. The
 Rust Auth migration preserves the deadlines of previously issued proofs.
-Recovery deadline cases (`contracts/fixtures/password-reset-expiry-v1.json`)
+[Recovery deadline cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/password-reset-expiry-v1.json)
 
 ### Recover a password through mail
 
@@ -5336,8 +5784,8 @@ returning account, including after a provider email change. First sign-in
 creates a new account when the proved subject is unlinked and the email is
 available. Linking to an existing email requires that account's recent
 session. A conflicting link or last-method removal returns HTTP 409.
-Shared provider cases (`contracts/fixtures/notes-providers.json`) ·
-Notes provider gate (`contracts/test-notes-google.mjs`) ·
+[Shared provider cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-providers.json) ·
+[Notes provider gate](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-google.mjs) ·
 [OpenID Connect identity claims](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability) ·
 [OWASP reauthentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events)
 
@@ -5366,7 +5814,7 @@ The shared case verifies a successful first sign-in, a refused local password,
 the last-provider guard and retained bearer access after replacing the driver.
 Local password registration also refuses to create an account while an external
 driver owns the namespace.
-Shared provider fixture (`contracts/fixtures/auth-password-provider-v1.json`) · Source and package runner (`contracts/test-auth-persistence.mjs`)
+[Shared provider fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-password-provider-v1.json) · [Source and package runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 The Notes process case replaces the Google-enabled host with one that
 omits Google. New Google proof receives HTTP 404, the existing session
@@ -5374,7 +5822,7 @@ can still read its links, and the original link works after re-enabling
 Google. Notes reports an empty Google client ID in `GET /api/config`
 while the verifier is disabled. The native service cases also exercise a
 named external verifier with password sign-in disabled.
-Notes process case (`contracts/test-notes-google.mjs`)
+[Notes process case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-google.mjs)
 
 ### Configure Google sign-in
 
@@ -5451,7 +5899,7 @@ of randomness. Existing TypeScript recovery codes remain usable. Pending
 sign-ins expire on password recovery, provider removal, or authenticator
 removal. TypeScript challenges issued before the upgrade require a fresh
 sign-in.
-Shared authenticator and Notes cases (`contracts/fixtures/two-factor-v1.json`) ·
+[Shared authenticator and Notes cases](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/two-factor-v1.json) ·
 [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) ·
 [OWASP multifactor authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html)
 
@@ -5485,7 +5933,7 @@ retains its configured two-factor flow. Two simultaneous copies of the same
 assertion yield one session. A failed session insertion rolls back the
 assertion claim so the request can retry. The shared case uses disposable
 MariaDB and software authenticators for HTTP and Chromium tests.
-Shared authentication case registry (`contracts/fixtures/auth-cases-v1.json`)
+[Shared authentication case registry](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-cases-v1.json)
 
 ## Manage signed-in devices
 
@@ -5522,8 +5970,8 @@ credential. The browser page, HTTP fixture and auth service all run against
 disposable data. The shared fixture checks the account boundary, expiry,
 concurrent revocation, cookie clearing and restart.
 
-Session fixture (`contracts/fixtures/notes-sessions-v1.json`) ·
-HTTP and browser test (`contracts/test-notes-sessions.mjs`) ·
+[Session fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/notes-sessions-v1.json) ·
+[HTTP and browser test](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-notes-sessions.mjs) ·
 [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
 ### Reuse bearer checks in a request
@@ -5542,8 +5990,8 @@ checks. Sensitive actions still enforce their session issuance window.
 `auth.request-scope.v1` runs against disposable MariaDB from source and
 installed packages. It verifies one device write, independent nested
 scopes, cached misses, retry after storage failure, fresh-session policy
-and committed revocation. Fixture (`contracts/fixtures/auth-request-scope-v1.json`) ·
-Runner (`contracts/test-auth-persistence.mjs`)
+and committed revocation. [Fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/auth-request-scope-v1.json) ·
+[Runner](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/test-auth-persistence.mjs)
 
 ## Merge two accounts
 
@@ -5567,7 +6015,7 @@ disposable MariaDB. It verifies provider conflicts, rejection of a stale or
 unrelated session, completion of the source authenticator challenge, an
 attachment that stays with its note, rollback after an app write, one winner
 among competing merges, and revocation of the source sessions and proofs.
-Account merge fixture (`contracts/fixtures/account-merge-v1.json`)
+[Account merge fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/account-merge-v1.json)
 
 ### Merge two Notes accounts in the browser
 
@@ -5590,7 +6038,7 @@ Run `node --import tsx contracts/test-notes-google.mjs ../go ../rust --browser`
 with a disposable MariaDB URL in `DB3_TEST_DATABASE_URL`. The fixture uses a
 dedicated Chromium profile and a loopback signer for the Google response.
 It replaces the web process between verifying the source and confirming.
-Browser acceptance case (`contracts/verify-notes-browser-merge.mjs`)
+[Browser acceptance case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/verify-notes-browser-merge.mjs)
 
 ### Merge two Notes accounts over HTTP
 
@@ -5620,4 +6068,83 @@ the source's Notes Studio grant. The source sessions stop working at commit.
 The signed Google process check completes source MFA and exercises the same
 HTTP cases in all three apps. It checks that pending edits and deletes recheck
 ownership after a transfer and that moved data survives web replacement.
-Process acceptance case (`contracts/verify-notes-account-merge.mjs`)
+[Process acceptance case](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/verify-notes-account-merge.mjs)
+
+## Upgrading a shared Redis queue
+
+Use the Redis queue driver in each edition. TypeScript App 0.1.2 uses the same format as Go and Rust v0.1.0. The released
+TypeScript App 0.1.1 expects an inline job ID and cannot consume native jobs.
+The package version inside a local build alone does not prove compatibility.
+
+| Edition | Connection and prefix | Worker entry point |
+| --- | --- | --- |
+| TypeScript | `new RedisQueueDriver({ url, keyPrefix: prefix })` | `new QueueWorker(app.queue, 'notes').workOnce()` |
+| Go | `redis.Open(ctx, redis.Options{URL: url, Prefix: prefix})` in `queue/redis` | `worker.RunOnce(ctx)` |
+| Rust | `RedisQueueDriver::connect(&url, &prefix, RedisQueueOptions::default()).await` with `redis-queue` | `worker.run_once(&stop).await` |
+
+Use the same Redis endpoint, logical database, explicit environment prefix and
+queue name. Register every job on every eligible worker. For example, all three
+peers handle `notes.preview` on `notes`. A job goes to one available worker.
+Use separate queues for capabilities that only one worker implements.
+
+Agree the JSON fields, job name, retries and idempotency key before sending
+work. Use strings for integers outside JavaScript's safe range. Pass identifiers
+instead of credentials. Authenticate the Redis connection, restrict access and
+check application permissions when loading a record. These checks cover
+ordinary Redis jobs. SQL-backed run history, application-specific handlers and
+external effects need separate contracts.
+
+### Roll out and roll back
+
+1. Prefer a fresh prefix. Start compatible consumers there, switch producers
+   once and let the old workers drain the old prefix, including delayed jobs.
+   Account for failed jobs before retiring their replay handlers.
+2. To reuse a prefix, stop all old producers and workers first. Wait for
+   in-flight work to finish or its reservations to expire. Check the backlog
+   and rehearse with a disposable copy. The new driver reads legacy inline IDs
+   and preserves the previous attempt count.
+3. Keep old binaries off the upgraded prefix. For rollback, route new work to
+   the isolated legacy pool and let compatible workers finish the new backlog.
+   Never replay both copies of the same effect without deduplication.
+
+### Verify with real workers
+
+From the TypeScript repository root, use Node 24, the toolchains specified by
+the native checkouts and a disposable local Redis 7.2 server. Supply absolute
+checkout paths and a loopback URL with a port and database number.
+
+```sh
+npm ci
+export DB3_GO_CHECKOUT="$(cd ../framework-go && pwd)"
+export DB3_RUST_CHECKOUT="$(cd ../framework-rust && pwd)"
+export DB3_TEST_REDIS_URL=redis://127.0.0.1:6379/0
+export DB3_CONTRACTS_DIR="$PWD/contracts"
+export RUST_MIN_STACK=16777216
+sh contracts/redis-workers/verify.sh
+(cd "$DB3_GO_CHECKOUT/queue/redis" && go test -mod=readonly -count=1 -run TestTypeScriptInteroperability .)
+(cd "$DB3_RUST_CHECKOUT" && cargo test --locked -p db3-app --no-default-features --features redis-queue --test queue_redis)
+```
+
+The first check compares embedded Lua across editions, builds the
+[Go](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/redis-workers/main.go) and [Rust](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/redis-workers/main.rs) peers and runs
+[all nine dispatch and worker combinations](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/redis-workers/verify.ts). A final
+concurrent round checks three distinct claims, retained results, an empty queue
+and no terminal failures. The native suites use the [same fixture](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/fixtures/redis-queue-v1.json)
+and [TypeScript peer](https://github.com/db3ai/framework/blob/framework-v0.2.0/contracts/redis-queue-peer.ts) to test handoff across attempts,
+deferral, failure inspection and replay.
+
+### Keep the drivers in sync
+
+The field in `<prefix>:jobs` is the job ID. The JSON value holds the original
+envelope. The claims hash stores the attempt count and current token. Redis
+time controls expiry. Only a current, unexpired reservation may renew, settle
+or release work. Deferral refunds an attempt. Keep handlers idempotent because
+an external write can succeed before that worker loses its lease.
+
+Edit [the Lua source](https://github.com/db3ai/framework/blob/framework-v0.2.0/packages/app/src/queue/drivers/redisQueueScripts.ts)
+once, then run the following in coordinated development checkouts. Review the
+generated diffs and run all three checks above before releasing any writer.
+
+```sh
+node contracts/redis-queue-scripts.mjs "$DB3_GO_CHECKOUT" "$DB3_RUST_CHECKOUT" --write
+```
