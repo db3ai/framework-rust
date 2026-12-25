@@ -14,11 +14,15 @@ async function n(t) {
 	if (await n.Notification.requestPermission() !== "granted") return n.Notification.permission === "denied" ? "denied" : "off";
 	let r = await n.navigator.serviceWorker.register(t.serviceWorker);
 	await n.navigator.serviceWorker.ready;
-	let a = await r.pushManager.getSubscription() ?? await r.pushManager.subscribe({
+	let i = await r.pushManager.getSubscription() ?? await r.pushManager.subscribe({
 		userVisibleOnly: !0,
-		applicationServerKey: i(n, t.publicKey)
+		applicationServerKey: function(e, t) {
+			let n = e.atob(t.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(t.length / 4) * 4, "=")), r = new Uint8Array(new ArrayBuffer(n.length));
+			for (let e = 0; e < n.length; e += 1) r[e] = n.charCodeAt(e);
+			return r;
+		}(n, t.publicKey)
 	});
-	return await t.save(a.toJSON()), "on";
+	return await t.save(i.toJSON()), "on";
 }
 async function r(t) {
 	let n = e();
@@ -26,13 +30,8 @@ async function r(t) {
 	let r = await (await n.navigator.serviceWorker.getRegistration(t.serviceWorker))?.pushManager.getSubscription();
 	return r && (await t.remove(r.endpoint), await r.unsubscribe()), "off";
 }
-function i(e, t) {
-	let n = e.atob(t.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(t.length / 4) * 4, "=")), r = new Uint8Array(new ArrayBuffer(n.length));
-	for (let e = 0; e < n.length; e += 1) r[e] = n.charCodeAt(e);
-	return r;
-}
 // client/api.ts
-async function a(e, t, n = t === void 0 ? "GET" : "POST") {
+async function i(e, t, n = t === void 0 ? "GET" : "POST") {
 	let r = await fetch(`/api${e}`, {
 		method: n,
 		credentials: "same-origin",
@@ -43,62 +42,61 @@ async function a(e, t, n = t === void 0 ? "GET" : "POST") {
 	return i;
 }
 // client/notesPush.ts
-var o = "/push-worker.js", s = "/push/devices", c = document.querySelector("#push-status"), l = document.querySelector("#devices"), u = document.querySelector("#enable-push"), d = document.querySelector("#disable-push"), f = document.querySelector("#device-list"), p = document.querySelector("#review-note"), m = document.querySelector("#review-form"), h = document.querySelector("#send-review"), g, _ = "unsupported", v = !1;
-async function y(e) {
-	await a(s, { endpoint: e }, "DELETE");
+var a = "/push-worker.js", o = "/push/devices", s = document.querySelector("#push-status"), c = document.querySelector("#devices"), l = document.querySelector("#enable-push"), u = document.querySelector("#disable-push"), d = document.querySelector("#device-list"), f = document.querySelector("#review-note"), p = document.querySelector("#review-form"), m = document.querySelector("#send-review"), h, g = "unsupported", _ = !1;
+async function v(e) {
+	await i(o, { endpoint: e }, "DELETE");
 }
-function b() {
-	l.hidden = !g, u.disabled = v || _ === "unsupported" || _ === "denied", d.disabled = v || _ !== "on", h.disabled = v || !p.value;
-	let e = g?.devices.map((e) => {
+function y() {
+	c.hidden = !h, l.disabled = _ || g === "unsupported" || g === "denied", u.disabled = _ || g !== "on", m.disabled = _ || !f.value;
+	let e = h?.devices.map((e) => {
 		let t = document.createElement("li");
 		return t.textContent = `${e.label || "Browser"}${e.lastUsedAt ? " · Delivery accepted " + new Date(e.lastUsedAt).toLocaleString() : ""}`, t;
 	}) ?? [];
-	if (!e.length && g) {
+	if (!e.length && h) {
 		let t = document.createElement("li");
 		t.textContent = "No devices enrolled.", e.push(t);
 	}
-	f.replaceChildren(...e);
+	d.replaceChildren(...e);
 }
-async function x(e) {
-	if (!v) {
-		v = !0, b();
+async function b(e) {
+	if (!_) {
+		_ = !0, y();
 		try {
-			c.textContent = await e();
+			s.textContent = await e();
 		} catch (e) {
-			c.textContent = e instanceof Error ? e.message : "Device settings are unavailable.";
+			s.textContent = e instanceof Error ? e.message : "Device settings are unavailable.";
 		} finally {
-			v = !1, b();
+			_ = !1, y();
 		}
 	}
 }
-async function S() {
-	g = await a(s);
-	let { notes: e } = await a("/notes");
-	for (let t of e) p.add(new Option(t.title, t.id));
-	return _ = await t(o), _ === "denied" ? "Notifications are blocked in your browser settings." : _ === "unsupported" ? "Web Push is unavailable in this browser." : _ === "on" ? "This browser has a push subscription." : "Enable this browser to receive Notes notifications.";
-}
-async function C() {
-	return g ? (_ = await n({
-		serviceWorker: o,
-		publicKey: g.publicKey,
+async function x() {
+	return h ? (g = await n({
+		serviceWorker: a,
+		publicKey: h.publicKey,
 		save: async (e) => {
-			await a(s, {
+			await i(o, {
 				subscription: e,
 				label: "This browser"
 			});
 		},
-		remove: y
-	}), g = await a(s), _ === "denied" ? "Notifications are blocked in your browser settings." : _ === "on" ? "This browser is enrolled." : "This browser is waiting for notification permission.") : "Device settings are unavailable.";
+		remove: v
+	}), h = await i(o), g === "denied" ? "Notifications are blocked in your browser settings." : g === "on" ? "This browser is enrolled." : "This browser is waiting for notification permission.") : "Device settings are unavailable.";
 }
-async function w() {
-	return _ = await r({
-		serviceWorker: o,
-		remove: y
-	}), g = await a(s), "Notifications are off on this browser.";
+async function S() {
+	return g = await r({
+		serviceWorker: a,
+		remove: v
+	}), h = await i(o), "Notifications are off on this browser.";
 }
-async function T() {
-	return (await a("/notifications/demo", { noteId: p.value })).channels.push === "held" ? "Review notice saved. A worker will send it while it is unread." : "Review notice saved to your inbox.";
+async function C() {
+	return (await i("/notifications/demo", { noteId: f.value })).channels.push === "held" ? "Review notice saved. A worker will send it while it is unread." : "Review notice saved to your inbox.";
 }
-u.addEventListener("click", () => void x(C)), d.addEventListener("click", () => void x(w)), p.addEventListener("change", b), m.addEventListener("submit", (e) => {
-	e.preventDefault(), x(T);
-}), x(S);
+l.addEventListener("click", () => void b(x)), u.addEventListener("click", () => void b(S)), f.addEventListener("change", y), p.addEventListener("submit", (e) => {
+	e.preventDefault(), b(C);
+}), b(async function() {
+	h = await i(o);
+	let { notes: e } = await i("/notes");
+	for (let t of e) f.add(new Option(t.title, t.id));
+	return (g = await t(a)) === "denied" ? "Notifications are blocked in your browser settings." : g === "unsupported" ? "Web Push is unavailable in this browser." : g === "on" ? "This browser has a push subscription." : "Enable this browser to receive Notes notifications.";
+});
